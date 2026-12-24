@@ -7,8 +7,8 @@ input bit changes in a clock cycle, counting both 0->1 and 1->0. The clock is no
 part of alpha.
 
 Internal energy in the SKY130 library includes short-circuit energy, so that is
-part of the result. Leakage is not. Each contribution is a separate Part, so
-another kind of power can be added without changing the existing ones.
+part of the result. Leakage is kept apart from dynamic power: it does not depend
+on frequency or activity, and is reported at 1.8 V for each measured temperature.
 """
 import json
 import os
@@ -46,6 +46,7 @@ class Estimate:
     alpha: float        # the given activity, or the average one from the simulation
     cycles: float       # simulated clock cycles, or None if the activity was given
     source: dict        # where the energy table came from
+    leakage: dict       # temperature in C -> {category: W} at the calibration voltage
     warnings: list = field(default_factory=list)
 
     def watts(self, parts=None):
@@ -69,6 +70,12 @@ class EnergyTable:
         self.operators = {op: sorted((int(s), [0.0] + e) for s, e in rows.items())
                           for op, rows in data["operators"].items()}
 
+        leakage = data["leakage"]
+        self.temperatures = leakage["temperatures"]
+        self.register_leakage = leakage["registers"]
+        self.operator_leakage = {op: sorted((int(s), nw) for s, nw in rows.items())
+                                 for op, rows in leakage["operators"].items()}
+
     @property
     def max_alpha(self):
         return self.alphas[-1]
@@ -82,17 +89,31 @@ class EnergyTable:
     def max_size(self, operator):
         return self.operators[operator][-1][0]
 
-    def cell(self, operator, size, alpha):
-        """Energy of one block in fJ per cycle, interpolated between measured sizes."""
-        rows = [(s, self._at_alpha(e, alpha)) for s, e in self.operators[operator]]
+    @staticmethod
+    def _at_size(rows, operator, size):
+        """Interpolate [(measured size, value)] at `size`."""
+        square = operator == "mul"      # a multiplier grows with the square of its width
         if size <= rows[0][0]:
             return rows[0][1] * size / rows[0][0]
-        if size > rows[-1][0]:      # beyond the table: a multiplier grows with the square
-            return rows[-1][1] * (size / rows[-1][0]) ** (2 if operator == "mul" else 1)
+        if size > rows[-1][0]:
+            return rows[-1][1] * (size / rows[-1][0]) ** (2 if square else 1)
         i = bisect_left([s for s, _ in rows], size)
-        (s0, e0), (s1, e1) = rows[i - 1], rows[i]
-        t = (size - s0) / (s1 - s0) if operator != "mul" else (size ** 2 - s0 ** 2) / (s1 ** 2 - s0 ** 2)
-        return e0 + (e1 - e0) * t
+        (s0, v0), (s1, v1) = rows[i - 1], rows[i]
+        t = (size ** 2 - s0 ** 2) / (s1 ** 2 - s0 ** 2) if square else (size - s0) / (s1 - s0)
+        return v0 + (v1 - v0) * t
+
+    def cell(self, operator, size, alpha):
+        """Energy of one block in fJ per cycle."""
+        return self._at_size([(s, self._at_alpha(e, alpha)) for s, e in self.operators[operator]],
+                             operator, size)
+
+    def leakage(self, block):
+        """Leakage of a block in W, one value for each temperature."""
+        if block.category == REGISTER:
+            return [block.size * nw * 1e-9 for nw in self.register_leakage[block.operator]]
+        rows = self.operator_leakage[block.operator]
+        return [block.copies * 1e-9 * self._at_size([(s, nw[i]) for s, nw in rows], block.operator, block.size)
+                for i in range(len(self.temperatures))]
 
     def register(self, kind, bits, alpha):
         """(clock energy, data energy) of a register, in fJ per cycle."""
@@ -126,6 +147,7 @@ def estimate(cells, vdd, frequency, alpha=None, table=None, activity=None):
         raise ModelError("supply voltage must be between 1.28 and 1.95 V, the range of the SKY130 hd library")
 
     parts, unsupported, bits, beyond = [], {}, 0, set()
+    leakage = {t: {} for t in table.temperatures}
     for cell in cells:
         blocks = classify(cell)
         if isinstance(blocks, Unsupported):
@@ -134,6 +156,8 @@ def estimate(cells, vdd, frequency, alpha=None, table=None, activity=None):
             continue
         a = activity.of(input_bits(cell)) if activity else alpha
         for b in blocks:
+            for t, w in zip(table.temperatures, table.leakage(b)):
+                leakage[t][b.category] = leakage[t].get(b.category, 0) + w
             if b.category == REGISTER:
                 bits += b.size
                 clock, data = table.register(b.operator, b.size, a)
@@ -148,7 +172,7 @@ def estimate(cells, vdd, frequency, alpha=None, table=None, activity=None):
                 parts.append(Part(b.category, b.operator, cell.type, cell.source, e))
 
     result = Estimate(parts, unsupported, Counter(c.type for c in cells), bits, vdd, frequency,
-                      alpha, activity.cycles if activity else None, table.source)
+                      alpha, activity.cycles if activity else None, table.source, leakage)
     if beyond:
         result.warnings.append("Extrapolated beyond the measured sizes: " + ", ".join(sorted(beyond)))
     if not bits and not activity:

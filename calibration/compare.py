@@ -65,9 +65,12 @@ def compare(work, caps, name, rate):
         if r.returncode:
             sys.exit(f"rtlpower failed on {name}: {r.stdout}{r.stderr}")
         with open(f"{out}/report.json") as f:
-            estimates.append(json.load(f)["dynamic_power_w"] * 1e6)
+            result = json.load(f)
+        estimates.append(result["dynamic_power_w"] * 1e6)
     reference = ref["total"] * 0.1      # fJ per cycle at 100 MHz -> uW
-    return name, rate if random_in else None, alpha, estimates, reference
+    leakage = [(result["leakage"]["at_temperature_c"][t]["total_w"] * 1e9, m.reference_leakage(d, corner))
+               for t, corner in m.LEAKAGE_CORNERS.items()]
+    return name, rate if random_in else None, alpha, estimates, reference, leakage
 
 
 def main():
@@ -76,11 +79,17 @@ def main():
         print("| Design | Input toggle rate | Average activity | OpenSTA (uW) "
               "| One number (uW) | Difference | Testbench (uW) | Difference |")
         print("| --- | --- | --- | --- | --- | --- | --- | --- |")
+        leakage = {}
         for name in DESIGNS:
             for rate in ((0.5, 0.2) if DESIGNS[name][0] else (0.5,)):
-                n, r, a, est, ref = compare(work, caps, name, rate)
+                n, r, a, est, ref, leakage[name] = compare(work, caps, name, rate)
                 print(f"| {n} | {'none' if r is None else r} | {a:.2f} | {ref:.1f} "
                       + "".join(f"| {x:.1f} | {round(100 * (x / ref - 1)):+d}% ".replace(" +0%", " 0%") for x in est) + "|", flush=True)
+        print("\n| Design | Temperature | OpenSTA leakage (nW) | Estimate (nW) | Difference |")
+        print("| --- | --- | --- | --- | --- |")
+        for name, rows in leakage.items():
+            for t, (est, ref) in zip(m.LEAKAGE_CORNERS, rows):
+                print(f"| {name} | {t} C | {ref:.3g} | {est:.3g} | {100 * (est / ref - 1):+.0f}% |")
 
 
 if __name__ == "__main__":

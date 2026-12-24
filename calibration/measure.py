@@ -18,7 +18,15 @@ LIBRARY = "sky130_fd_sc_hd"
 CORNER = "tt_025C_1v80"
 VDD = 1.8
 PERIOD_NS = 10
-LIBERTY = f"{PDK}/libs.ref/{LIBRARY}/lib/{LIBRARY}__{CORNER}.lib"
+# Leakage depends strongly on temperature, so it is read at both typical corners.
+LEAKAGE_CORNERS = {"25": "tt_025C_1v80", "100": "tt_100C_1v80"}
+
+
+def liberty_path(corner):
+    return f"{PDK}/libs.ref/{LIBRARY}/lib/{LIBRARY}__{corner}.lib"
+
+
+LIBERTY = liberty_path(CORNER)
 CELL_MODELS = f"{PDK}/libs.ref/{LIBRARY}/verilog"
 # Cells OpenLane does not use for synthesis (tiny drives, clock and power cells).
 EXCLUDE_LISTS = [f"{PDK}/libs.tech/openlane/{LIBRARY}/{n}"
@@ -69,6 +77,35 @@ def prepare(work):
     with open(f"{work}/synth.lib", "w") as f:
         f.write("".join(out))
     return caps
+
+
+def cell_leakage(corner):
+    """{cell: leakage in nW}, averaged over the cell's input states by the library."""
+    with open(liberty_path(corner)) as f:
+        text = f.read()
+    if not re.search(r'leakage_power_unit\s*:\s*"1nW"', text):
+        raise RuntimeError(f"{corner}: leakage is not in nW")
+    out = {}
+    for name, start, end in liberty_cells(text):
+        value = re.search(r"cell_leakage_power\s*:\s*([\d.eE+-]+)", text[start:end])
+        if value:
+            out[name] = float(value[1])
+    return out
+
+
+def mapped_cells(d):
+    """The SKY130 cell types in a mapped netlist, one entry per instance."""
+    with open(f"{d}/netlist.json") as f:
+        return [c["type"] for c in json.load(f)["modules"]["top"]["cells"].values()]
+
+
+def reference_leakage(d, corner):
+    """Leakage of a mapped netlist according to OpenSTA, in nW."""
+    with open(f"{d}/leakage.tcl", "w") as f:
+        f.write(f"read_liberty {{{liberty_path(corner)}}}\nread_verilog netlist.v\nlink_design top\n"
+                "create_clock -name c -period 10\nreport_power -digits 6\nexit\n")
+    row = re.search(r"^Total\s+\S+\s+\S+\s+(\S+)", run(["sta", "-exit", "leakage.tcl"], d), re.M)
+    return float(row[1]) * 1e9
 
 
 def synthesise(work, name, verilog, caps):

@@ -3,12 +3,13 @@ from .model import CLOCK
 
 ASSUMPTIONS = [
     "Energies were measured on small SKY130 blocks (typical process, 25 C), then scaled by VDD squared.",
+    "Leakage is the average over each cell's input states, for a typical chip.",
     "Internal energy includes short-circuit energy, because the SKY130 library combines them.",
 ]
 GIVEN = "Every cell input has the same activity, with random and unrelated data."
 SIMULATED = "Each cell uses the average activity of its own inputs, counted in your simulation."
 EXCLUDED = [
-    "Leakage", "Wires and clock tree buffers (they exist only after layout)",
+    "Wires and clock tree buffers (they exist only after layout)",
     "Glitches (extra switching while signals settle)",
 ]
 
@@ -19,7 +20,7 @@ def assumptions(e):
 
 def watts(value):
     """Three significant digits with a readable unit."""
-    for unit, scale in (("W", 1), ("mW", 1e-3), ("uW", 1e-6), ("nW", 1e-9)):
+    for unit, scale in (("W", 1), ("mW", 1e-3), ("uW", 1e-6), ("nW", 1e-9), ("pW", 1e-12)):
         if value >= scale:
             break
     n = value / scale
@@ -35,6 +36,9 @@ def text(e, top, files):
     lines += [f"Estimated dynamic power   {watts(total)}",
               f"  Sequential              {watts(sequential)}",
               f"  Combinational           {watts(total - sequential)}", "",
+              f"Estimated leakage power, separate from the figure above (at {e.source['vdd']:g} V)"]
+    lines += [f"  At {t + ' C':<21}{watts(sum(w.values()))}" for t, w in e.leakage.items()]
+    lines += ["",
               "Inputs",
               f"  Files      {', '.join(files)}",
               f"  VDD        {e.vdd:g} V",
@@ -67,6 +71,9 @@ def as_dict(e, top, files):
                    "simulated_cycles": e.cycles},
         "dynamic_power_w": e.watts(),
         "breakdown_w": dict(e.by_category()),
+        "leakage": {"vdd_v": e.source["vdd"],
+                    "at_temperature_c": {t: {"total_w": sum(w.values()), "breakdown_w": w}
+                                         for t, w in e.leakage.items()}},
         "generic_cells": dict(sorted(e.counts.items())), "register_bits": e.register_bits,
         "unsupported_cells": {t: {"count": n, "reason": r} for t, (n, r) in e.unsupported.items()},
         "warnings": e.warnings, "assumptions": assumptions(e), "excluded": EXCLUDED,

@@ -3,6 +3,7 @@
 
     calibration/calibrate.py            all operators (several minutes)
     calibration/calibrate.py add mux    only these; the rest of the table is kept
+    calibration/calibrate.py --leakage  only leakage, which needs no simulation
 """
 import datetime
 import json
@@ -99,13 +100,27 @@ def one_hot(n):
     return vectors
 
 
-def main(only):
+def average(results):
+    """[(operator, size, values)] -> {operator: {size: values}}, averaging variants."""
+    raw = {}
+    for op, size, values in results:
+        raw.setdefault(op, {}).setdefault(size, []).append(values)
+    return {op: {s: [sum(c) / len(c) for c in zip(*v)] for s, v in sizes.items()}
+            for op, sizes in raw.items()}
+
+
+def main(only, leakage_only):
     with tempfile.TemporaryDirectory(prefix="rtlpower-cal-") as work:
         caps = m.prepare(work)
+        leakage = [m.cell_leakage(c) for c in m.LEAKAGE_CORNERS.values()]
 
         def measure(job):
             op, size, variant, verilog, ins, out, clock, vectors = job
             d = m.synthesise(work, f"{op}_{size}_{variant}", verilog, caps)
+            cells = m.mapped_cells(d)
+            nw = [sum(corner[c] for c in cells) for corner in leakage]
+            if leakage_only:
+                return (op, size, None), (op, size, nw)
             result = []
             for a in ([0.0] + ALPHAS if clock else ALPHAS):
                 tag = f"a{int(a * 100)}"
@@ -113,23 +128,17 @@ def main(only):
                 result.append(m.energy(d, tag, CYCLES, caps, clock)["total"])
                 os.remove(f"{d}/{tag}.vcd")
             print(f"{op} {size}: " + " ".join(f"{e:.1f}" for e in result), flush=True)
-            return op, size, result
+            return (op, size, result), (op, size, nw)
 
         todo = [j for j in jobs() if not only or j[0] in only]
         with ThreadPoolExecutor(os.cpu_count()) as pool:
             results = list(pool.map(measure, todo))
 
-    raw = {}
-    for op, size, e in results:
-        raw.setdefault(op, {}).setdefault(size, []).append(e)
-    mean = {op: {s: [sum(c) / len(c) for c in zip(*v)] for s, v in sizes.items()}
-            for op, sizes in raw.items()}
-
     table = {"operators": {}, "registers": {}}
-    if only and os.path.exists(TABLE):
+    if (only or leakage_only) and os.path.exists(TABLE):
         with open(TABLE) as f:
             table = json.load(f)
-    for op, sizes in mean.items():
+    for op, sizes in average([] if leakage_only else [r[0] for r in results]).items():
         if op in ("dff", "adff"):
             idle, *active = sizes[8]
             table["registers"][op] = {"clock_fj_per_bit": round(idle / 8, 3),
@@ -137,11 +146,20 @@ def main(only):
         else:
             per = 8 if op == "pmux" else 1
             table["operators"][op] = {str(s): [round(e / per, 3) for e in v] for s, v in sorted(sizes.items())}
-    table["source"] = {
-        "library": f"{m.LIBRARY}__{m.CORNER}", "vdd": m.VDD, "alphas": ALPHAS, "cycles": CYCLES,
-        "units": "fJ per clock cycle; pmux is per output bit",
-        "tools": "Yosys 0.30+48, Icarus Verilog 11.0, OpenSTA 2.4.0",
-        "script": "calibration/calibrate.py", "date": datetime.date.today().isoformat()}
+    leak = table.setdefault("leakage", {"units": "nW at 1.8 V; pmux is per output bit, registers are per bit",
+                                        "temperatures": list(m.LEAKAGE_CORNERS), "operators": {}, "registers": {}})
+    for op, sizes in average([r[1] for r in results]).items():
+        if op in ("dff", "adff"):
+            leak["registers"][op] = [round(v / 8, 6) for v in sizes[8]]
+        else:
+            per = 8 if op == "pmux" else 1
+            leak["operators"][op] = {str(s): [round(x / per, 6) for x in v] for s, v in sorted(sizes.items())}
+    if not leakage_only:
+        table["source"] = {
+            "library": f"{m.LIBRARY}__{m.CORNER}", "vdd": m.VDD, "alphas": ALPHAS, "cycles": CYCLES,
+            "units": "fJ per clock cycle; pmux is per output bit",
+            "tools": "Yosys 0.30+48, Icarus Verilog 11.0, OpenSTA 2.4.0",
+            "script": "calibration/calibrate.py", "date": datetime.date.today().isoformat()}
     os.makedirs(os.path.dirname(TABLE), exist_ok=True)
     with open(TABLE, "w", newline="\n") as f:
         json.dump(table, f, indent=1)
@@ -149,4 +167,5 @@ def main(only):
 
 
 if __name__ == "__main__":
-    main(set(sys.argv[1:]))
+    names = set(sys.argv[1:])
+    main(names - {"--leakage"}, "--leakage" in names)

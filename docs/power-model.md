@@ -87,6 +87,40 @@ energy model and not a guessed activity. "Testbench" runs the same testbench its
   measurement of a real chip.
 - Five small designs do not prove an accuracy figure.
 
+## Leakage
+
+Leakage is the power a design uses even when nothing switches. The report gives it
+separately, and it is never added to the dynamic figure.
+
+The SKY130 library has a leakage value for every cell, averaged over the cell's input
+states. For each operator, `calibration/calibrate.py --leakage` adds up the cells in
+the same mapped blocks that were used for the energies. It does this for the two
+typical-process libraries at 1.80 V, 25 C and 100 C.
+
+Leakage does not depend on frequency or activity. It is always reported at 1.8 V,
+because it does not follow VDD squared and there is no typical library at another
+voltage.
+
+| Design | Temperature | OpenSTA leakage (nW) | Estimate (nW) | Difference |
+| --- | --- | --- | --- | --- |
+| counter | 25 C | 0.129 | 0.186 | +44% |
+| counter | 100 C | 43.8 | 63.5 | +45% |
+| alu | 25 C | 0.458 | 0.668 | +46% |
+| alu | 100 C | 154 | 226 | +46% |
+| fsm | 25 C | 0.143 | 0.289 | +102% |
+| fsm | 100 C | 49.2 | 102 | +108% |
+| fifo | 25 C | 1.17 | 1.59 | +36% |
+| fifo | 100 C | 381 | 535 | +40% |
+| multiplier | 25 C | 1.36 | 1.37 | +1% |
+| multiplier | 100 C | 450 | 453 | +1% |
+
+- For these designs, leakage at 25 C is far below a thousandth of the dynamic power
+  at 100 MHz. At 100 C it is roughly 300 times larger, but still small.
+- The estimate is usually high, and about double for the FSM. Leakage follows the
+  number of gates, so charging separately for gates that synthesis would share counts
+  in full. For the FSM, the reset measurement also includes an inverter for each
+  flip-flop, which its active-low reset does not need.
+
 ## Limits
 
 - The energies were measured with random, unrelated data. Real data can differ, even
@@ -94,5 +128,4 @@ energy model and not a guessed activity. "Testbench" runs the same testbench its
 - VDD scaling is a formula. Temperature and process are fixed at 25 C and typical.
 - **Short-circuit energy is included**, because the library combines it with internal
   energy. A separate figure would need another source of data.
-- **Leakage is not included.** The library has leakage values for each cell, so it can
-  be added later as another category.
+- **Leakage** covers a typical chip at two temperatures. Fast chips leak more.

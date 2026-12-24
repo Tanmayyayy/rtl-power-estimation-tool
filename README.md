@@ -4,8 +4,8 @@ Estimates the dynamic power of a Verilog design from its RTL, using Yosys
 generic cells and SKY130 library data. Estimates are approximate and are not
 signoff results.
 
-**Status:** version one of the estimator works from the command line. The GUI,
-leakage and a separate short-circuit figure come later.
+**Status:** version one of the estimator works from the command line and reports
+leakage separately. The GUI and a separate short-circuit figure come later.
 
 ## Use
 

@@ -96,6 +96,21 @@ class Model(unittest.TestCase):
             e = [table.cell(op, s, 0.25) for s in (4, 6, 8, 12, 20, 32, 40, 64, 100)]
             self.assertEqual(e, sorted(e), op)
 
+    def test_leakage_is_separate(self):
+        a = model.estimate(self.cells, 1.8, 1e8, 0.25)
+        b = model.estimate(self.cells, 1.6, 2e8, 0.5)
+        self.assertEqual(a.leakage, b.leakage)
+        table = model.EnergyTable()
+        nw = [8 * r + o for r, o in zip(table.register_leakage["dff"], dict(table.operator_leakage["add"])[8])]
+        for t, expected in zip(("25", "100"), nw):
+            self.assertAlmostEqual(sum(a.leakage[t].values()) * 1e9, expected)
+        self.assertNotIn("Leakage", dict(a.by_category()))
+
+    def test_every_operator_has_leakage(self):
+        table = model.EnergyTable()
+        self.assertEqual(table.operators.keys(), table.operator_leakage.keys())
+        self.assertEqual(table.registers.keys(), table.register_leakage.keys())
+
     def test_measured_points_are_returned_exactly(self):
         table = model.EnergyTable()
         size, energies = table.operators["add"][3]
