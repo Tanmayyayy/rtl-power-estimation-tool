@@ -1,0 +1,516 @@
+#!/usr/bin/env wish
+# Window for the rtlpower command. It contains no power model: it runs the same
+# command as the terminal and shows the report that command writes.
+package require Tk 8.6
+
+namespace eval gui {
+    variable root [file dirname [file normalize [info script]]]
+
+    # Look and layout. Change these to restyle the window.
+    variable color
+    array set color {page #f4f5f7 panel #ffffff text #191919 muted #666666 line #d9dce1
+                     bar #257de0 error #b3261e}
+    variable barHeight 16
+    variable rowHeight 32
+
+    # What the user has entered.
+    variable in
+    array set in {top "" freq 100 vdd 1.8 mode number activity 0.5 testbench "" cycle ""}
+    variable files {}       ;# full paths
+    variable fileNames {}   ;# the same files as shown in the list
+
+    variable run ""         ;# channel of the running command, or empty
+    variable output ""      ;# everything the command has printed
+    variable result {}      ;# parsed report.json of the last good run
+    variable work ""        ;# folder with the files of the last run
+    variable stopped 0
+}
+
+# ---------------------------------------------------------------- helpers
+
+# Turn JSON text into Tcl values: objects become dicts, arrays become lists.
+proc gui::json {text} {
+    set tokens [regexp -all -inline {"(?:[^"\\]|\\.)*"|[][{}:,]|[^\s\][{}:,"]+} $text]
+    set position 0
+    return [jsonValue $tokens position]
+}
+
+proc gui::jsonValue {tokens positionVar} {
+    upvar 1 $positionVar i
+    set t [lindex $tokens $i]
+    incr i
+    if {$t eq "\{" || $t eq "\["} {
+        set close [expr {$t eq "\{" ? "\}" : "\]"}]
+        set out {}
+        while {[lindex $tokens $i] ne $close} {
+            if {$i >= [llength $tokens]} { error "incomplete JSON" }
+            if {[lindex $tokens $i] in {, :}} { incr i; continue }
+            lappend out [jsonValue $tokens i]
+        }
+        incr i
+        return $out
+    }
+    if {[string index $t 0] eq "\""} {
+        set s [string range $t 1 end-1]
+        # The report uses only simple escapes and \uXXXX, which Tcl reads the same way.
+        return [subst -nocommands -novariables $s]
+    }
+    return $t
+}
+
+# 0.0000411 -> "41.1 uW", with three significant digits like the text report.
+proc gui::watts {w} {
+    foreach {unit scale} {W 1.0 mW 1e-3 \u00b5W 1e-6 nW 1e-9 pW 1e-12} {
+        if {$w >= $scale} break
+    }
+    set n [expr {$w / $scale}]
+    return "[format %.[expr {$n < 10 ? 2 : $n < 100 ? 1 : 0}]f $n] $unit"
+}
+
+# Modules in the chosen files, with those that no other module uses first.
+proc gui::modules {paths} {
+    set names {}
+    set all ""
+    foreach p $paths {
+        if {[catch {open $p} f]} continue
+        set text [read $f]
+        close $f
+        regsub -all {//[^\n]*|/\*.*?\*/} $text " " text
+        append all "\n" $text
+        foreach {- name} [regexp -all -inline {\mmodule\s+([A-Za-z_]\w*)} $text] { lappend names $name }
+    }
+    set tops {}
+    set used {}
+    foreach n $names {
+        # An instance looks like: name [#(...)] instance (
+        if {[regexp "(?:^|\[;\\s\])$n\\s+(?:#\\s*\\(.*?\\)\\s*)?\[A-Za-z_\]\\w*\\s*\\(" \
+                 [regsub -all "\\mmodule\\s+$n\\M" $all " "]]} { lappend used $n } else { lappend tops $n }
+    }
+    return [concat $tops $used]
+}
+
+# ---------------------------------------------------------------- window
+
+proc gui::style {} {
+    variable color
+    ttk::style theme use clam
+    foreach {name size weight} {Body 10 normal Small 9 normal Title 11 bold Hero 26 bold Value 13 bold} {
+        catch {font create Gui$name -family Ubuntu -size $size -weight $weight}
+    }
+    catch {font create GuiMono -family "Ubuntu Mono" -size 11}
+    ttk::style configure . -font GuiBody -background $color(page) -foreground $color(text)
+    ttk::style configure Panel.TFrame -background $color(panel)
+    foreach {name font fg} {TLabel GuiBody text Title.TLabel GuiTitle text Muted.TLabel GuiSmall muted
+                            Hero.TLabel GuiHero text Value.TLabel GuiValue text} {
+        ttk::style configure $name -background $color(panel) -font $font -foreground $color($fg)
+    }
+    ttk::style configure TRadiobutton -background $color(panel)
+    ttk::style map TRadiobutton -background [list active $color(panel)]
+    ttk::style configure Run.TButton -font GuiTitle -background $color(bar) -foreground white
+    ttk::style map Run.TButton -background [list disabled $color(line) active #1f6bc2]
+    ttk::style configure TNotebook -background $color(page)
+    ttk::style configure TNotebook.Tab -padding {12 5} -background $color(page) -foreground $color(muted)
+    ttk::style map TNotebook.Tab -background [list selected $color(panel)] -foreground [list selected $color(text)]
+    . configure -background $color(page)
+}
+
+proc gui::build {} {
+    wm title . "RTL Power Estimator"
+    wm minsize . 860 600
+    style
+    ttk::frame .in -style Panel.TFrame -padding 16
+    ttk::frame .out -padding {12 0 0 0}
+    grid .in .out -sticky nsew -padx {12 0} -pady 12
+    grid configure .out -padx {0 12}
+    grid columnconfigure . 1 -weight 1
+    grid rowconfigure . 0 -weight 1
+    grid columnconfigure .in 0 -weight 1
+    set row -1
+    foreach section {buildFiles buildDesign buildActivity buildButtons} {
+        ttk::frame .in.$section -style Panel.TFrame
+        grid .in.$section -row [incr row] -sticky nsew -pady {0 14}
+        $section .in.$section
+    }
+    grid rowconfigure .in 0 -weight 1
+    buildResults .out
+    bind . <Return> { if {[winfo class %W] ne "TButton"} gui::start }
+    wm protocol . WM_DELETE_WINDOW gui::quit
+    modeChanged
+}
+
+proc gui::buildFiles {w} {
+    variable color
+    grid [ttk::label $w.title -text "Verilog files" -style Title.TLabel] - -sticky w
+    grid [listbox $w.list -listvariable gui::fileNames -height 5 -width 38 -selectmode extended \
+              -relief flat -borderwidth 4 -highlightthickness 1 -highlightbackground $color(line) -background $color(panel) -font GuiBody] - \
+        -sticky nsew -pady 6
+    grid [ttk::button $w.add -text "Add files\u2026" -command gui::addFiles] \
+        [ttk::button $w.remove -text "Remove" -command gui::removeFiles] -sticky ew -padx {0 6}
+    grid columnconfigure $w {0 1} -weight 1 -uniform a
+    grid rowconfigure $w 1 -weight 1
+}
+
+proc gui::field {w name label variable {hint ""}} {
+    set r [lindex [grid size $w] 1]
+    grid [ttk::label $w.l$name -text $label] -row $r -column 0 -sticky w -pady 3
+    grid [ttk::entry $w.$name -textvariable $variable -width 12] -row $r -column 1 -sticky ew -pady 3
+    grid [ttk::label $w.h$name -text $hint -style Muted.TLabel] -row $r -column 2 -sticky w -padx {6 0}
+}
+
+proc gui::buildDesign {w} {
+    grid [ttk::label $w.title -text "Design" -style Title.TLabel] - - -sticky w -pady {0 4}
+    grid [ttk::label $w.ltop -text "Top module"] -row 1 -column 0 -sticky w -pady 3
+    grid [ttk::combobox $w.top -textvariable gui::in(top)] -row 1 -column 1 -columnspan 2 -sticky ew -pady 3
+    field $w freq "Frequency" gui::in(freq) MHz
+    field $w vdd "Supply voltage" gui::in(vdd) "V (1.28 to 1.95)"
+    grid columnconfigure $w 0 -minsize 110
+    grid columnconfigure $w 1 -weight 1
+}
+
+proc gui::buildActivity {w} {
+    grid [ttk::label $w.title -text "Activity" -style Title.TLabel] - - -sticky w -pady {0 4}
+    grid [ttk::radiobutton $w.number -text "One number for the design" -variable gui::in(mode) \
+              -value number -command gui::modeChanged] - - -sticky w
+    field $w activity "Activity" gui::in(activity) "0 to 0.75 (random: 0.5)"
+    grid [ttk::radiobutton $w.sim -text "Measure it with a testbench" -variable gui::in(mode) \
+              -value testbench -command gui::modeChanged] - - -sticky w -pady {8 0}
+    field $w testbench "Testbench" gui::in(testbench)
+    grid [ttk::button $w.pick -text "Choose\u2026" -command gui::pickTestbench] \
+        -row [expr {[lindex [grid size $w] 1] - 1}] -column 2 -sticky w -padx {6 0}
+    field $w cycle "Time per step" gui::in(cycle) "ns, only if no clock"
+    grid columnconfigure $w 0 -minsize 110
+    grid columnconfigure $w 1 -weight 1
+}
+
+proc gui::buildButtons {w} {
+    grid [ttk::button $w.run -text "Run" -style Run.TButton -command gui::start] \
+        [ttk::button $w.save -text "Save report\u2026" -command gui::save -state disabled] -sticky ew -padx {0 6}
+    grid columnconfigure $w {0 1} -weight 1 -uniform a
+}
+
+proc gui::buildResults {w} {
+    variable color
+    grid [ttk::notebook $w.tabs] -sticky nsew
+    grid columnconfigure $w 0 -weight 1
+    grid rowconfigure $w 0 -weight 1
+
+    set s [ttk::frame $w.tabs.summary -style Panel.TFrame -padding 20]
+    $w.tabs add $s -text "Results"
+    grid [ttk::label $s.name -text "Dynamic power" -style Title.TLabel] - - -sticky w
+    grid [ttk::label $s.total -text "\u2013" -style Hero.TLabel] - - -sticky w
+    grid [ttk::label $s.note -text "Add your Verilog files, then press Run." -style Muted.TLabel] - - -sticky w
+    ttk::frame $s.tiles -style Panel.TFrame
+    grid $s.tiles - - -sticky ew -pady 16
+    set c 0
+    foreach {id label} {seq "Sequential" comb "Combinational" l25 "Leakage at 25 \u00b0C" l100 "Leakage at 100 \u00b0C"} {
+        grid [ttk::label $s.tiles.n$id -text $label -style Muted.TLabel] -row 0 -column $c -sticky w
+        grid [ttk::label $s.tiles.$id -text "\u2013" -style Value.TLabel] -row 1 -column $c -sticky w
+        grid columnconfigure $s.tiles $c -weight 1 -uniform t
+        incr c
+    }
+    grid [ttk::label $s.charttitle -text "Where the dynamic power goes" -style Title.TLabel] - - -sticky w
+    grid [canvas $s.chart -background $color(panel) -highlightthickness 0 -height 260] - - -sticky nsew -pady {6 0}
+    bind $s.chart <Configure> gui::drawChart
+    grid [ttk::label $s.warntitle -text "Warnings" -style Title.TLabel] - - -sticky w
+    grid [message $s.warn -background $color(panel) -foreground $color(text) -font GuiBody -anchor w \
+              -justify left -width 520] - - -sticky ew
+    bind $s.warn <Configure> { %W configure -width [expr {max(200, %w - 10)}] }
+    grid remove $s.warntitle $s.warn
+    grid columnconfigure $s 0 -weight 1
+    grid rowconfigure $s 5 -weight 1
+
+    set r [ttk::frame $w.tabs.report -style Panel.TFrame -padding 6]
+    $w.tabs add $r -text "Full report"
+    grid [text $r.text -font GuiMono -wrap word -relief flat -state disabled -yscrollcommand "$r.bar set" \
+              -background $color(panel) -foreground $color(text) -padx 10 -pady 10] \
+        [ttk::scrollbar $r.bar -command "$r.text yview"] -sticky nsew
+    grid columnconfigure $r 0 -weight 1
+    grid rowconfigure $r 0 -weight 1
+}
+
+# ---------------------------------------------------------------- inputs
+
+proc gui::addFiles {{paths ""}} {
+    variable files
+    variable in
+    if {$paths eq ""} {
+        set paths [tk_getOpenFile -multiple 1 -title "Add Verilog files" -initialdir [startFolder] \
+                       -filetypes {{Verilog {.v .sv}} {"All files" *}}]
+    }
+    foreach p $paths {
+        set p [file normalize $p]
+        if {$p ni $files} { lappend files $p }
+    }
+    updateModules
+}
+
+proc gui::removeFiles {} {
+    variable files
+    foreach i [lreverse [.in.buildFiles.list curselection]] { set files [lreplace $files $i $i] }
+    updateModules
+}
+
+proc gui::updateModules {} {
+    variable files
+    variable in
+    variable fileNames
+    set fileNames [lmap p $files { file tail $p }]
+    set names [modules $files]
+    .in.buildDesign.top configure -values $names
+    if {$in(top) ni $names} { set in(top) [lindex $names 0] }
+}
+
+proc gui::pickTestbench {} {
+    variable in
+    set p [tk_getOpenFile -title "Choose a testbench" -initialdir [startFolder] \
+               -filetypes {{Verilog {.v .sv}} {"All files" *}}]
+    if {$p ne ""} { set in(testbench) $p; set in(mode) testbench; modeChanged }
+}
+
+proc gui::startFolder {} {
+    variable files
+    variable root
+    if {[llength $files]} { return [file dirname [lindex $files end]] }
+    return [file join $root designs]
+}
+
+proc gui::modeChanged {} {
+    variable in
+    set w .in.buildActivity
+    set sim [expr {$in(mode) eq "testbench"}]
+    $w.activity state [expr {$sim ? "disabled" : "!disabled"}]
+    foreach f {testbench cycle} { $w.$f state [expr {$sim ? "!disabled" : "disabled"}] }
+    # Show the file name at the end of a long path.
+    after idle [list $w.testbench xview end]
+}
+
+# The rtlpower arguments for the current inputs. rtlpower itself checks the values.
+proc gui::arguments {} {
+    variable in
+    variable files
+    if {![llength $files]} { error "Add at least one Verilog file." }
+    if {[string trim $in(top)] eq ""} { error "Choose the top module." }
+    foreach {key name} {freq "frequency" vdd "supply voltage"} {
+        if {[string trim $in($key)] eq ""} { error "Enter the $name." }
+    }
+    set args [list --top [string trim $in(top)] --freq [string trim $in(freq)] --vdd [string trim $in(vdd)]]
+    if {$in(mode) eq "testbench"} {
+        if {$in(testbench) eq ""} { error "Choose a testbench, or use one number for the activity." }
+        lappend args --testbench $in(testbench)
+        if {[string trim $in(cycle)] ne ""} { lappend args --cycle [string trim $in(cycle)] }
+    } else {
+        if {[string trim $in(activity)] eq ""} { error "Enter the activity." }
+        lappend args --activity [string trim $in(activity)]
+    }
+    return [concat $args [list --] $files]
+}
+
+# ---------------------------------------------------------------- running
+
+proc gui::start {} {
+    variable root
+    variable run
+    variable output ""
+    variable result {}
+    variable work
+    variable stopped 0
+    if {$run ne ""} return
+    clear
+    if {[catch arguments args]} { fail $args; return }
+    if {$work ne ""} { file delete -force $work }
+    set work [string trim [exec mktemp -d -t rtlpower-gui-XXXXXX]]
+    # setsid puts Yosys and the simulator in one group, so Stop can end them all.
+    if {[catch {open |[list setsid [file join $root rtlpower] --out $work {*}$args 2>@1] r} run]} {
+        set message $run
+        set run ""
+        fail "Could not start rtlpower: $message"
+        return
+    }
+    fconfigure $run -blocking 0
+    fileevent $run readable gui::readOutput
+    .in.buildButtons.run configure -text "Stop" -command gui::stop
+    .out.tabs.summary.note configure -text "Running\u2026"
+}
+
+proc gui::readOutput {} {
+    variable run
+    variable output
+    append output [read $run]
+    if {[eof $run]} {
+        fconfigure $run -blocking 1
+        set status [expr {[catch {close $run} - options] ? [lindex [dict get $options -errorcode] 2] : 0}]
+        set run ""
+        finish $status
+    }
+}
+
+proc gui::stop {} {
+    variable run
+    variable stopped 1
+    if {$run ne ""} { catch {exec kill -- -[lindex [pid $run] 0]} }
+}
+
+# rtlpower ends with 0 when done, or 3 when some cells are not in the estimate.
+proc gui::finish {status} {
+    variable output
+    variable result
+    variable work
+    variable stopped
+    .in.buildButtons.run configure -text "Run" -command gui::start
+    showText $output
+    if {$stopped} {
+        .out.tabs.summary.note configure -text "Stopped."
+        return
+    }
+    if {$status ni {0 3}} {
+        set lines {}
+        foreach line [split [string trim $output] \n] {
+            if {[regexp -nocase {error} $line]} { lappend lines [string trim $line] }
+        }
+        if {![llength $lines]} { set lines [list "rtlpower failed. The Full report tab has its output."] }
+        # Name the boxes of this window instead of the command's options.
+        fail [string map {"with --cycle NS" "in Time per step" --freq Frequency --vdd "Supply voltage"
+                          --activity Activity --top "Top module"} [join [lrange $lines 0 5] \n]]
+        return
+    }
+    if {[catch {
+        set f [open [file join $work report.json]]
+        fconfigure $f -encoding utf-8
+        set result [json [read $f]]
+        close $f
+        showResult
+    } message]} {
+        set result {}
+        fail "Could not read the report: $message"
+    }
+}
+
+# ---------------------------------------------------------------- results
+
+proc gui::clear {} {
+    variable result {}
+    set s .out.tabs.summary
+    foreach label [list $s.total $s.tiles.seq $s.tiles.comb $s.tiles.l25 $s.tiles.l100] {
+        $label configure -text "\u2013"
+    }
+    $s.note configure -text ""
+    grid remove $s.warntitle $s.warn
+    .in.buildButtons.save state disabled
+    showText ""
+    drawChart
+}
+
+proc gui::showText {text} {
+    set t .out.tabs.report.text
+    $t configure -state normal
+    $t delete 1.0 end
+    $t insert end $text
+    $t configure -state disabled
+}
+
+proc gui::notice {title text foreground} {
+    set s .out.tabs.summary
+    $s.warntitle configure -text $title
+    $s.warn configure -text $text -foreground $foreground
+    grid $s.warntitle $s.warn
+}
+
+proc gui::fail {message} {
+    variable color
+    .out.tabs.summary.note configure -text "No result."
+    .out.tabs select 0
+    notice "Problem" $message $color(error)
+}
+
+proc gui::showResult {} {
+    variable result
+    variable color
+    set s .out.tabs.summary
+    set inputs [dict get $result inputs]
+    set total [dict get $result dynamic_power_w]
+    set seq 0.0
+    foreach {name w} [dict get $result breakdown_w] {
+        if {[string match "Register*" $name]} { set seq [expr {$seq + $w}] }
+    }
+    $s.total configure -text [watts $total]
+    $s.tiles.seq configure -text [watts $seq]
+    $s.tiles.comb configure -text [watts [expr {max(0.0, $total - $seq)}]]
+    foreach t {25 100} {
+        $s.tiles.l$t configure -text [watts [dict get $result leakage at_temperature_c $t total_w]]
+    }
+    set activity [format "activity %.3g" [dict get $inputs activity]]
+    if {[dict get $inputs simulated_cycles] ne "null"} { append activity " (measured)" }
+    $s.note configure -text [format "%s at %g MHz and %g V, %s" [dict get $result top] \
+        [expr {[dict get $inputs frequency_hz] / 1e6}] [dict get $inputs vdd_v] $activity]
+
+    set warnings [dict get $result warnings]
+    foreach {type info} [dict get $result unsupported_cells] {
+        lappend warnings "Not in the total: [dict get $info count] x $type ([dict get $info reason])"
+    }
+    if {[dict get $result complete] ne "true"} {
+        notice "Incomplete result" [join $warnings \n] $color(error)
+    } elseif {[llength $warnings]} {
+        notice "Warnings" [join $warnings \n] $color(text)
+    }
+    .in.buildButtons.save state !disabled
+    drawChart
+}
+
+# One bar for each category, largest first, labelled with its power and share.
+proc gui::drawChart {} {
+    variable result
+    variable color
+    variable barHeight
+    variable rowHeight
+    set c .out.tabs.summary.chart
+    $c delete all
+    if {![dict size $result]} return
+    set rows [dict get $result breakdown_w]
+    set total [dict get $result dynamic_power_w]
+    if {$total <= 0} return
+    set left 135
+    set width [expr {max(40, [winfo width $c] - $left - 130)}]
+    set largest [lindex $rows 1]
+    set y 4
+    foreach {name w} $rows {
+        set middle [expr {$y + $rowHeight / 2}]
+        set end [expr {$left + max(1.0, $width * $w / $largest)}]
+        set share [expr {100.0 * $w / $total}]
+        $c create text [expr {$left - 10}] $middle -anchor e -text $name -font GuiBody -fill $color(text)
+        $c create rectangle $left [expr {$middle - $barHeight / 2}] $end [expr {$middle + $barHeight / 2}] \
+            -fill $color(bar) -width 0 -tags bar
+        $c create text [expr {$end + 8}] $middle -anchor w -font GuiBody -fill $color(text) \
+            -text "[watts $w]  [expr {$share > 0 && $share < 1 ? {<1} : [format %.0f $share]}]%"
+        incr y $rowHeight
+    }
+    $c create line $left 0 $left [expr {$y + 4}] -fill $color(line)
+    $c configure -height [expr {$y + 8}]
+}
+
+proc gui::save {{path ""}} {
+    variable work
+    variable result
+    if {$path eq ""} {
+        set path [tk_getSaveFile -title "Save report" -initialfile "[dict get $result top]_power.txt" \
+                      -defaultextension .txt -filetypes {{"Text report" .txt} {"JSON data" .json}}]
+    }
+    if {$path eq ""} return
+    set source [expr {[file extension $path] eq ".json" ? "report.json" : "report.txt"}]
+    if {[catch {file copy -force [file join $work $source] $path} message]} {
+        tk_messageBox -icon error -title "Save report" -message "Could not save the report." -detail $message
+        return
+    }
+    .out.tabs.summary.note configure -text "Saved to $path"
+}
+
+proc gui::quit {} {
+    variable work
+    stop
+    if {$work ne ""} { catch {file delete -force $work} }
+    exit
+}
+
+# Yosys is usually in ~/.local/bin, which a desktop launcher may not search.
+set env(PATH) "[file normalize ~/.local/bin]:$env(PATH)"
+gui::build
+if {[llength $argv]} { gui::addFiles $argv }

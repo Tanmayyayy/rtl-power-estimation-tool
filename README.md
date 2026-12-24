@@ -4,10 +4,18 @@ Estimates the dynamic power of a Verilog design from its RTL, using Yosys
 generic cells and SKY130 library data. Estimates are approximate and are not
 signoff results.
 
-**Status:** version one of the estimator works from the command line and reports
-leakage separately. The GUI and a separate short-circuit figure come later.
+**Status:** the estimator works from a window and from the command line, and reports
+leakage separately. A separate short-circuit figure may come later.
 
-## Use
+## Use the window
+
+    ./rtlpower-gui
+
+Add your Verilog files, check the top module, frequency, voltage and activity, then
+press Run. You can also name the files when you start it, as in
+`./rtlpower-gui designs/fifo.v`. It needs Tk (`sudo apt install tk`).
+
+## Use the command line
 
     ./rtlpower --top counter --freq 100 --activity 0.25 designs/counter.v
 
@@ -26,6 +34,7 @@ Check that everything works:
 ## Contents
 
 - `rtlpower` - the command: checks the inputs and runs Yosys, then the engine (Perl)
+- `rtlpower-gui` - the window: runs `rtlpower` and shows its report (Tcl/Tk)
 - `engine/` - reads the netlist, classifies cells, calculates power, writes the report (Python)
 - `calibration/` - measures the SKY130 energies and compares estimates with OpenSTA
 - `designs/` - test designs and an example testbench

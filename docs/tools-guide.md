@@ -115,7 +115,9 @@ is too small. The 8-bit counter failed this way and passed after adding this to
 - **Free disk space:** `docker system prune -a` also deletes the OpenLane image
   if nothing is using it. Yosys, OpenSTA and Verilator keep working without it.
 
-## The GUI, later
+## The GUI
 
-The GUI will be written in Tcl/Tk and call the Python engine. Tk 8.6.12 is
-installed for it.
+`./rtlpower-gui` is written in Tcl/Tk (Tk 8.6.12). It runs the `rtlpower` command and
+shows the report, so the window and the command line always give the same numbers.
+Its colours and sizes are set at the top of the file, and each part of the window is
+built by its own procedure (`buildFiles`, `buildDesign` and so on).
