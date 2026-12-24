@@ -19,8 +19,9 @@ is the Ubuntu 22.04 machine the project was built on. The commands were checked 
 | Magic | 8.3.413 | Layout editor, design-rule check (DRC), SPICE extraction | Yes |
 | Netgen | in the image | Checks that layout and netlist match (LVS) | Yes |
 
-**This project needs only Yosys while it runs** (plus Perl and Python). OpenSTA gives us a reference to
-compare against. The other tools are for simulation and for RTL-to-GDSII work.
+**To make an estimate, this project needs Yosys, Perl and Python.** The window also needs Tk,
+and the testbench option needs Icarus Verilog. OpenSTA is used only to measure the energies
+and to check the results. The other tools are for looking at designs and for RTL-to-GDSII work.
 
 ## Why some tools need Docker
 
@@ -112,8 +113,8 @@ is too small. The 8-bit counter failed this way and passed after adding this to
 
 ## If something stops working
 
-- **`yosys` or `sta` not found:** open a new terminal, or run
-  `tools/setup_tools.sh` again.
+- **`yosys`, `sta` or `verilator` not found:** open a new terminal, or run
+  `tools/setup_tools.sh --all` again. Without `--all` it installs only Yosys.
 - **OpenLane image missing:** `cd ~/OpenLane` and run `make pull-openlane`, which downloads
   it again. Only the tools marked "Yes" in the table need it.
 - **Free disk space:** `docker system prune -a` also deletes the OpenLane image

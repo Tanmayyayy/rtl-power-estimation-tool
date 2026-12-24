@@ -179,3 +179,9 @@ The benchmark downloads these designs, which are not included here:
 [ChaCha](https://github.com/secworks/chacha) by secworks,
 [tiny_aes](https://github.com/freecores/tiny_aes) and the
 [r22sdf FFT](https://github.com/nanamake/r22sdf).
+
+## Licence
+
+The code and documents in this repository are under the [MIT licence](LICENSE). It does not
+cover the tools, the SKY130 library or the benchmark designs. They are downloaded
+separately and keep their own licences.
