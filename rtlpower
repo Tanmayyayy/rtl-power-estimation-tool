@@ -1,0 +1,80 @@
+#!/usr/bin/env perl
+# Command-line entry point: checks the inputs, runs Yosys, then the Python engine.
+use strict;
+use warnings;
+use Cwd qw(abs_path);
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
+use FindBin qw($RealBin);
+use Getopt::Long;
+
+my $usage = <<'END';
+Usage: rtlpower --top MODULE --freq MHZ [options] FILE.v ...
+
+  --top MODULE     top module name
+  --freq MHZ       clock frequency in MHz
+  --activity A     chance that an input bit changes in a clock cycle, 0 to 0.75
+                   (default 0.5, which is random data)
+  --vdd V          supply voltage, 1.28 to 1.95 (default 1.8)
+  --out DIR        also write report.txt, report.json, netlist.json and yosys.log
+  -I DIR           folder for `include files (can be repeated)
+  -D NAME[=VALUE]  Verilog macro (can be repeated)
+
+Exit status: 0 done, 1 error, 3 done but some cells are not in the estimate.
+END
+
+sub fail { print STDERR "error: $_[0]\n"; exit 1 }
+
+my ($top, $freq, $activity, $vdd, $out, @includes, @defines, $help) = (undef, undef, 0.5, 1.8);
+Getopt::Long::Configure(qw(no_ignore_case));
+GetOptions('top=s' => \$top, 'freq=s' => \$freq, 'activity=s' => \$activity, 'vdd=s' => \$vdd,
+           'out=s' => \$out, 'I=s' => \@includes, 'D=s' => \@defines, 'help|h' => \$help)
+    or do { print STDERR $usage; exit 1 };
+if ($help) { print $usage; exit 0 }
+
+fail("give at least one Verilog file (see --help)") unless @ARGV;
+fail("--top is required (see --help)") unless defined $top;
+fail("--freq is required (see --help)") unless defined $freq;
+fail("'$top' is not a valid module name") unless $top =~ /^[A-Za-z_][A-Za-z0-9_\$]*$/;
+for (['--freq', $freq], ['--activity', $activity], ['--vdd', $vdd]) {
+    fail("$_->[0] must be a number, not '$_->[1]'") unless $_->[1] =~ /^\d*\.?\d+(?:[eE][-+]?\d+)?$/;
+}
+for my $path (@ARGV, @includes) {
+    fail("cannot find '$path'") unless -e $path;
+    fail("'$path' contains a quote, which Yosys cannot read") if $path =~ /["\n]/;
+}
+for (@defines) { fail("bad macro '$_'") unless /^\w+(?:=[\w']+)?$/ }
+
+my $work;
+if (defined $out) {
+    make_path($out);
+    fail("cannot create '$out'") unless -d $out;
+    $work = abs_path($out);
+} else {
+    $work = tempdir('rtlpower-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+}
+
+# Every design goes through the same steps, because the steps decide which generic
+# cells appear. Registers stay as $dff or $adff, and memories become registers.
+# opt_share merges adders whose results are never needed at the same time.
+my @read = map { qq(read_verilog -sv ) . join('', map { qq("-I$_" ) } @includes)
+                 . join('', map { "-D$_ " } @defines) . qq("$_") } @ARGV;
+my @steps = (@read, "hierarchy -check -top $top", 'proc', 'flatten', 'opt_expr', 'opt_clean',
+             'memory_collect', 'memory_map', 'opt_expr', 'opt_merge', 'opt_share', 'wreduce', 'opt_clean', 'check',
+             qq(write_json "$work/netlist.json"));
+open my $script, '>', "$work/yosys.ys" or fail("cannot write to '$work': $!");
+print $script "$_\n" for @steps;
+close $script;
+
+unlink "$work/netlist.json";
+my $status = system('yosys', '-q', '-l', "$work/yosys.log", '-s', "$work/yosys.ys");
+fail("cannot start yosys; run tools/setup_tools.sh first") if $status == -1;
+fail("Yosys could not read the design (see the message above)") if $status || !-e "$work/netlist.json";
+
+$ENV{PYTHONPATH} = $RealBin;
+$ENV{PYTHONDONTWRITEBYTECODE} = 1;
+$status = system('python3', '-m', 'engine', "$work/netlist.json", '--top', $top, '--freq', $freq,
+                 '--activity', $activity, '--vdd', $vdd, (defined $out ? ('--out', $work) : ()),
+                 map { ('--source', $_) } @ARGV);
+fail("cannot start python3") if $status == -1;
+exit($status >> 8);

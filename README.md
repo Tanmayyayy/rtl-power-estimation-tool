@@ -4,13 +4,31 @@ Estimates the dynamic power of a Verilog design from its RTL, using Yosys
 generic cells and SKY130 library data. Estimates are approximate and are not
 signoff results.
 
-**Status:** environment and test designs only. The power model is still being
-agreed, and there is no estimator yet.
+**Status:** version one of the estimator works from the command line. The GUI,
+leakage and a separate short-circuit figure come later.
 
-- `designs/` - test designs (`counter.v`, `alu.v`)
+## Use
+
+    ./rtlpower --top counter --freq 100 --activity 0.25 designs/counter.v
+
+`--activity` is the chance that an input bit changes in a clock cycle (0.5 is random
+data). Add `--out DIR` to save the report as text and JSON. `./rtlpower --help` lists
+every option.
+
+Check that everything works:
+
+    python3 -m unittest discover tests
+
+## Contents
+
+- `rtlpower` - the command: checks the inputs and runs Yosys, then the engine (Perl)
+- `engine/` - reads the netlist, classifies cells, calculates power, writes the report (Python)
+- `calibration/` - measures the SKY130 energies and compares estimates with OpenSTA
+- `designs/` - test designs
+- `docs/power-model.md` - the method, its results and its limits
+- `docs/tools-guide.md` - what each tool does and how to use it
 - `tools/setup_tools.sh` - installs the pinned Yosys 0.30+48, OpenSTA 2.4.0 and
   Verilator 5.009
-- `docs/tools-guide.md` - what each tool does and how to use it
 
 ## Tools
 

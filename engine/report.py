@@ -1,0 +1,67 @@
+"""Turn an Estimate into text and JSON."""
+from .model import CLOCK
+
+ASSUMPTIONS = [
+    "Every cell input has the same activity, with random and unrelated data.",
+    "Energies were measured on small SKY130 blocks (typical process, 25 C), then scaled by VDD squared.",
+    "Internal energy includes short-circuit energy, because the SKY130 library combines them.",
+]
+EXCLUDED = [
+    "Leakage", "Wires and clock tree buffers (they exist only after layout)",
+    "Glitches (extra switching while signals settle)",
+]
+
+
+def watts(value):
+    """Three significant digits with a readable unit."""
+    for unit, scale in (("W", 1), ("mW", 1e-3), ("uW", 1e-6), ("nW", 1e-9)):
+        if value >= scale:
+            break
+    n = value / scale
+    return f"{n:.{2 if n < 10 else 1 if n < 100 else 0}f} {unit}"
+
+
+def text(e, top, files):
+    total = e.watts()
+    sequential = e.watts([p for p in e.parts if p.category in (CLOCK, "Register data")])
+    lines = [f"RTL dynamic power estimate: {top}", "=" * (29 + len(top)), ""]
+    if e.unsupported:
+        lines += ["INCOMPLETE: some cells have no energy data and are NOT in this total.", ""]
+    lines += [f"Estimated dynamic power   {watts(total)}",
+              f"  Sequential              {watts(sequential)}",
+              f"  Combinational           {watts(total - sequential)}", "",
+              "Inputs",
+              f"  Files      {', '.join(files)}",
+              f"  VDD        {e.vdd:g} V",
+              f"  Frequency  {e.frequency / 1e6:g} MHz",
+              f"  Activity   {e.alpha:g} (chance that an input bit changes in a cycle)", "",
+              "Breakdown"]
+    for name, w in e.by_category():
+        share = 100 * w / total if total else 0
+        lines.append(f"  {name:<20}{watts(w):>10}{'<1' if 0 < share < 1 else f'{share:.0f}':>6}%")
+    lines += ["", f"Generic cells ({sum(e.counts.values())}, with {e.register_bits:g} register bits)"]
+    lines += [f"  {t:<20}{n:>6}" for t, n in sorted(e.counts.items())]
+    if e.unsupported:
+        lines += ["", "Unsupported cells"]
+        lines += [f"  {t:<20}{n:>6}  {why}" for t, (n, why) in sorted(e.unsupported.items())]
+    if e.warnings:
+        lines += ["", "Warnings"] + [f"  - {w}" for w in e.warnings]
+    lines += ["", "Assumptions"] + [f"  - {a}" for a in ASSUMPTIONS]
+    lines += ["", "Not included"] + [f"  - {x}" for x in EXCLUDED]
+    s = e.source
+    lines += ["", f"Energy data: {s['library']}, measured {s['date']} with {s['tools']}.",
+              "This is an early estimate for comparing designs, not a signoff figure.", ""]
+    return "\n".join(lines)
+
+
+def as_dict(e, top, files):
+    return {
+        "top": top, "files": files, "complete": not e.unsupported,
+        "inputs": {"vdd_v": e.vdd, "frequency_hz": e.frequency, "activity": e.alpha},
+        "dynamic_power_w": e.watts(),
+        "breakdown_w": dict(e.by_category()),
+        "generic_cells": dict(sorted(e.counts.items())), "register_bits": e.register_bits,
+        "unsupported_cells": {t: {"count": n, "reason": r} for t, (n, r) in e.unsupported.items()},
+        "warnings": e.warnings, "assumptions": ASSUMPTIONS, "excluded": EXCLUDED,
+        "energy_data": e.source,
+    }
