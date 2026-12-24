@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare the cost of an estimate with the cost of full synthesis, as designs grow.
 
-    calibration/benchmark.py                 every design (about 20 minutes)
+    calibration/benchmark.py                 every design (about 40 minutes)
     calibration/benchmark.py aes picorv32    only these
     calibration/benchmark.py --no-power ...  only time and memory
     calibration/benchmark.py --no-time ...   only the power results

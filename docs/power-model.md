@@ -54,7 +54,7 @@ both leaves only the cell's internal energy.
 | Arithmetic | `$add`, `$sub`, `$neg` |
 | Multiplication | `$mul` |
 | Comparison | `$lt`, `$le`, `$gt`, `$ge`, `$eq`, `$ne`, `$eqx`, `$nex` |
-| Selection | `$mux`, `$pmux`, `$shiftx`, and tables with fixed contents (`$mem_v2`) |
+| Selection | `$mux`, `$pmux`, `$shiftx`, decoders (`1 << n`), and tables with fixed contents (`$mem_v2`) |
 | Shift | `$shl`, `$shr`, `$sshl`, `$sshr` (a constant shift is only wiring) |
 | Logic | `$and`, `$or`, `$xor`, `$xnor`, `$not`, `$reduce_*`, `$logic_*` |
 
@@ -65,10 +65,13 @@ constant has its own measurement, because adding 1 is much cheaper than a full a
 Anything else, such as `$div` or a latch, is listed as unsupported and the report is marked
 INCOMPLETE.
 
-Two cases are derived, not measured:
+Some cases are derived from the measured blocks:
 
 - Multiplying by a constant is priced as the additions it needs.
-- Operands of different widths in a multiplier use the square root of their product.
+- A multiplier adds up one-bit products. Its size is the square root of how many it needs,
+  which covers operands of different widths and results that keep only the lower bits.
+- A shift is a row of selection stages. When the input or the output is narrow, only the
+  bits that each stage really selects are counted.
 
 ## Comparison with OpenSTA
 
@@ -79,18 +82,18 @@ energy model and not a guessed activity. "Testbench" runs the same testbench its
 
 | Design | Input toggle rate | Average activity | OpenSTA (uW) | One number (uW) | Difference | Testbench (uW) | Difference |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| counter | none | 0.20 | 55.4 | 55.3 | 0% | 59.3 | +7% |
+| counter | none | 0.20 | 55.3 | 55.3 | 0% | 59.3 | +7% |
 | alu | 0.5 | 0.50 | 146.8 | 213.0 | +45% | 183.0 | +25% |
 | alu | 0.2 | 0.20 | 82.0 | 102.9 | +25% | 92.0 | +12% |
-| fsm | 0.5 | 0.30 | 51.7 | 69.1 | +34% | 63.6 | +23% |
-| fsm | 0.2 | 0.26 | 50.0 | 64.0 | +28% | 60.3 | +20% |
-| fifo | 0.5 | 0.11 | 454.2 | 419.4 | -8% | 467.6 | +3% |
-| fifo | 0.2 | 0.07 | 420.8 | 386.2 | -8% | 420.4 | 0% |
+| fsm | 0.5 | 0.30 | 51.7 | 69.1 | +33% | 63.6 | +23% |
+| fsm | 0.2 | 0.25 | 50.0 | 63.9 | +28% | 60.2 | +20% |
+| fifo | 0.5 | 0.11 | 454.1 | 419.3 | -8% | 467.6 | +3% |
+| fifo | 0.2 | 0.07 | 421.0 | 386.1 | -8% | 420.3 | 0% |
 | multiplier | 0.5 | 0.49 | 525.3 | 519.7 | -1% | 522.7 | 0% |
 | multiplier | 0.2 | 0.26 | 397.7 | 426.1 | +7% | 391.7 | -2% |
 | two_counters | none | 0.15 | 143.9 | 152.8 | +6% | 155.4 | +8% |
-| mac | 0.5 | 0.45 | 755.9 | 760.0 | +1% | 766.9 | +1% |
-| mac | 0.2 | 0.30 | 623.5 | 653.8 | +5% | 629.3 | +1% |
+| mac | 0.5 | 0.45 | 756.0 | 759.9 | +1% | 766.8 | +1% |
+| mac | 0.2 | 0.30 | 623.2 | 653.8 | +5% | 629.3 | +1% |
 | dsp | 0.5 | 0.26 | 1882.9 | 2171.2 | +15% | 2148.1 | +14% |
 | dsp | 0.2 | 0.17 | 1621.4 | 1791.3 | +10% | 1860.9 | +15% |
 
@@ -104,27 +107,45 @@ energy model and not a guessed activity. "Testbench" runs the same testbench its
   measurement of a real chip.
 - The last three designs are built from other modules (`dsp` has three levels). Their
   errors are in the same range as those of the single modules.
-- Eight small designs do not prove an accuracy figure.
+- These are small designs. The next section has larger ones.
 
-## Cost compared with synthesis
+## Bigger designs: cost and accuracy
 
 From `calibration/benchmark.py`, on the project VM (6 cores of an i5-1240P). The estimate
 uses one activity number. The reference is Yosys synthesis to SKY130 plus a power report
 from OpenSTA, also with one activity number. Neither simulates anything while it is
-timed. `dsp_xN` is a chain of N copies of `dsp`. PicoRV32 (a RISC-V processor, ISC
-licence) and secworks AES (BSD licence) are real open-source designs. The script
-downloads them, and they are not part of this repository.
+timed. `dsp_xN` is a chain of N copies of `dsp`.
+
+Seven designs are open source. The script downloads them at fixed versions, and they are
+not part of this repository:
+
+| Design | What it is | Licence |
+| --- | --- | --- |
+| [picorv32](https://github.com/YosysHQ/picorv32) | Small RISC-V processor | ISC |
+| [biriscv](https://github.com/ultraembedded/biriscv) | RISC-V processor that can start two instructions per cycle | Apache 2.0 |
+| [aes](https://github.com/secworks/aes) | AES encryption, a few steps per cycle | BSD 2-clause |
+| [aes_pipelined](https://github.com/freecores/tiny_aes) | AES encryption, a new block every cycle | Apache 2.0 |
+| [chacha](https://github.com/secworks/chacha) | ChaCha stream cipher | BSD 2-clause |
+| [sha512](https://github.com/secworks/sha512) | SHA-512 hash | BSD 2-clause |
+| [fft128](https://github.com/nanamake/r22sdf) | 128-point Fourier transform | MIT |
+
+Time and memory:
 
 | Design | SKY130 cells | Estimate | Synthesis + OpenSTA | Times faster | Memory, estimate | Memory, reference |
 | --- | --- | --- | --- | --- | --- | --- |
-| counter | 29 | 0.1 s | 0.3 + 0.3 s | 5.1 | 13 MB | 28 MB |
-| fifo | 207 | 0.1 s | 0.5 + 0.3 s | 5.3 | 14 MB | 29 MB |
-| dsp | 1,469 | 0.2 s | 1.3 + 0.3 s | 7.1 | 14 MB | 32 MB |
-| dsp_x4 | 5,824 | 0.3 s | 3.8 + 0.5 s | 13.3 | 19 MB | 66 MB |
-| picorv32 | 6,444 | 1.6 s | 7.5 + 0.6 s | 5.2 | 33 MB | 64 MB |
-| aes | 15,500 | 5.1 s | 54.9 + 1.2 s | 11.0 | 95 MB | 1837 MB |
-| dsp_x16 | 23,294 | 0.8 s | 15.7 + 1.4 s | 20.3 | 39 MB | 243 MB |
-| dsp_x64 | 92,926 | 3.3 s | 67.9 + 5.9 s | 22.5 | 116 MB | 893 MB |
+| counter | 29 | 0.1 s | 0.4 + 0.4 s | 6.6 | 13 MB | 28 MB |
+| fifo | 207 | 0.2 s | 0.5 + 0.3 s | 4.8 | 14 MB | 29 MB |
+| dsp | 1,469 | 0.2 s | 1.4 + 0.4 s | 9.7 | 14 MB | 32 MB |
+| dsp_x4 | 5,824 | 0.3 s | 4.9 + 0.6 s | 17.2 | 20 MB | 75 MB |
+| picorv32 | 6,444 | 1.7 s | 8.5 + 0.7 s | 5.3 | 33 MB | 64 MB |
+| chacha | 12,506 | 2.1 s | 13.0 + 1.0 s | 6.7 | 81 MB | 153 MB |
+| aes | 15,500 | 6.1 s | 60.3 + 1.3 s | 10.1 | 95 MB | 1837 MB |
+| sha512 | 18,255 | 1.1 s | 18.8 + 1.4 s | 17.7 | 35 MB | 174 MB |
+| dsp_x16 | 23,294 | 1.0 s | 20.1 + 1.9 s | 21.2 | 42 MB | 277 MB |
+| fft128 | 24,251 | 1.1 s | 20.8 + 1.8 s | 20.9 | 38 MB | 208 MB |
+| biriscv | 50,767 | 9.9 s | 137.3 + 3.6 s | 14.2 | 204 MB | 546 MB |
+| aes_pipelined | 92,752 | 1.3 s | 144.8 + 5.5 s | 114.4 | 51 MB | 741 MB |
+| dsp_x64 | 92,926 | 4.1 s | 82.1 + 6.2 s | 21.5 | 132 MB | 1025 MB |
 
 The power of the same designs at 100 MHz, compared as in the section above:
 
@@ -134,24 +155,42 @@ The power of the same designs at 100 MHz, compared as in the section above:
 | fifo | 0.110 | 453 | 419 | -8% | 468 | +3% |
 | dsp | 0.256 | 1881 | 2172 | +16% | 2146 | +14% |
 | dsp_x4 | 0.204 | 7071 | 7843 | +11% | 8146 | +15% |
-| picorv32 | 0.020 | 8413 | 8812 | +5% | 9411 | +12% |
-| aes | 0.009 | 17847 | 14410 | -19% | 17749 | -1% |
+| picorv32 | 0.020 | 8413 | 8813 | +5% | 9412 | +12% |
+| chacha | 0.066 | 14720 | 12747 | -13% | 15953 | +8% |
+| aes | 0.009 | 18074 | 14449 | -20% | 17946 | -1% |
+| sha512 | 0.120 | 25826 | 26239 | +2% | 27714 | +7% |
 | dsp_x16 | 0.192 | 27497 | 30566 | +11% | 32397 | +18% |
+| fft128 | 0.496 | 35894 | 52030 | +45% | 43647 | +22% |
+| biriscv | 0.020 | 36032 | 37849 | +5% | 41228 | +14% |
+| aes_pipelined | 0.499 | 154145 | 221613 | +44% | 213748 | +39% |
 | dsp_x64 | 0.182 | 108524 | 119515 | +10% | 127086 | +17% |
 
-- The estimate was 5 to 22 times faster and used less memory on every design. How much
-  faster depends on the kind of design as well as its size: PicoRV32 gained least.
-- Most of the estimate's time is Yosys reading and simplifying the RTL. In AES, much of
-  it is spent turning `case` and `if` statements into selectors. The power calculation
-  itself took under 0.2 s for both real designs.
+**Speed**
+
+- The estimate was 5 to 114 times faster and used less memory on every design. The 114 is
+  one unusual case, the pipelined AES. The others are between 5 and 22 times.
+- How much faster depends on the kind of design as well as its size. PicoRV32 gained
+  little. Most of the estimate's time is Yosys reading and simplifying the RTL. In `aes`,
+  much of it is spent turning `case` and `if` statements into selectors.
 - For the smallest designs the difference is under a second, so it does not matter.
-- `dsp_xN` repeats one block, which suits the estimate. The two real designs are the
+- `dsp_xN` repeats one block, which suits the estimate. The open-source designs are the
   better guide.
-- "One number" was given the average activity from a simulation. A guessed activity can
-  be much further off. AES shows a limit of one number: its activity is very uneven, and
-  the testbench removes most of the error.
 - With a testbench, the estimate also needs a simulation, which these times leave out.
-- The PicoRV32 test runs a short loop, not a real program.
+
+**Accuracy**
+
+- With a testbench, 11 of the 13 designs were between 1% low and 18% high.
+- The weak cases are the pipelined AES (39% high) and the FFT (22% high). Both have an
+  activity near 0.5 and a lot of logic between registers. The small ALU above behaves the
+  same way. The likely reason is that synthesis shares and simplifies gates that the model
+  charges for separately.
+- "One number" was given the average activity from a simulation. A guessed activity can
+  be much further off. `aes` shows a limit of one number: its activity is very uneven, and
+  the testbench removes most of the error.
+- Both processors run a short loop, not a real program. In PicoRV32, 56% of the register
+  bits are never written in that loop, and the report warns about it.
+- biRISC-V has a multiplier and selectors that are larger than the measured blocks, so
+  their energies are extrapolated. The report warns about that too.
 
 ## Leakage
 

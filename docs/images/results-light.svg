@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 470" font-family="-apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<title>Speed and accuracy for each design</title>
+<rect width="880" height="470" rx="8" fill="#ffffff"/>
+<text x="16.0" y="28.0" fill="#191919" font-size="13" text-anchor="start" font-weight="bold">Design</text>
+<text x="16.0" y="46.0" fill="#666666" font-size="12" text-anchor="start" font-weight="normal">SKY130 cells after synthesis</text>
+<text x="250.0" y="28.0" fill="#191919" font-size="13" text-anchor="start" font-weight="bold">Times faster</text>
+<text x="250.0" y="46.0" fill="#666666" font-size="12" text-anchor="start" font-weight="normal">than synthesis + OpenSTA</text>
+<text x="560.0" y="28.0" fill="#191919" font-size="13" text-anchor="start" font-weight="bold">Power, compared with OpenSTA</text>
+<circle cx="565" cy="42" r="5" fill="#257de0"/>
+<text x="575.0" y="46.0" fill="#666666" font-size="12" text-anchor="start" font-weight="normal">one number</text>
+<circle cx="670" cy="42" r="5" fill="#f47230"/>
+<text x="680.0" y="46.0" fill="#666666" font-size="12" text-anchor="start" font-weight="normal">testbench</text>
+<line x1="560.0" x2="560.0" y1="84" y2="456" stroke="#dddddd" stroke-width="1"/>
+<text x="560.0" y="78.0" fill="#666666" font-size="11" text-anchor="middle" font-weight="normal">-40%</text>
+<line x1="618.0" x2="618.0" y1="84" y2="456" stroke="#dddddd" stroke-width="1"/>
+<text x="618.0" y="78.0" fill="#666666" font-size="11" text-anchor="middle" font-weight="normal">-20%</text>
+<line x1="676.0" x2="676.0" y1="84" y2="456" stroke="#666666" stroke-width="1"/>
+<text x="676.0" y="78.0" fill="#666666" font-size="11" text-anchor="middle" font-weight="normal">0</text>
+<line x1="734.0" x2="734.0" y1="84" y2="456" stroke="#dddddd" stroke-width="1"/>
+<text x="734.0" y="78.0" fill="#666666" font-size="11" text-anchor="middle" font-weight="normal">+20%</text>
+<line x1="792.0" x2="792.0" y1="84" y2="456" stroke="#dddddd" stroke-width="1"/>
+<text x="792.0" y="78.0" fill="#666666" font-size="11" text-anchor="middle" font-weight="normal">+40%</text>
+<line x1="850.0" x2="850.0" y1="84" y2="456" stroke="#dddddd" stroke-width="1"/>
+<text x="850.0" y="78.0" fill="#666666" font-size="11" text-anchor="middle" font-weight="normal">+60%</text>
+<text x="16.0" y="110.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">Counter</text>
+<text x="236.0" y="110.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">29</text>
+<path d="M250 99.0H260.3q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="270.3" y="110.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">7x</text>
+<line x1="676.0" x2="696.3" y1="106.0" y2="106.0" stroke="#666666" stroke-width="2"/>
+<circle cx="676.0" cy="106.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="696.3" cy="106.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="138.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">FIFO</text>
+<text x="236.0" y="138.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">207</text>
+<path d="M250 127.0H256.7q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="266.7" y="138.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">5x</text>
+<line x1="652.8" x2="684.7" y1="134.0" y2="134.0" stroke="#666666" stroke-width="2"/>
+<circle cx="652.8" cy="134.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="684.7" cy="134.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="166.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">DSP block</text>
+<text x="236.0" y="166.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">1,469</text>
+<path d="M250 155.0H266.5q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="276.5" y="166.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">10x</text>
+<line x1="722.4" x2="716.6" y1="162.0" y2="162.0" stroke="#666666" stroke-width="2"/>
+<circle cx="722.4" cy="162.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="716.6" cy="162.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="194.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">4 linked DSP blocks</text>
+<text x="236.0" y="194.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">5,824</text>
+<path d="M250 183.0H281.6q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="291.6" y="194.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">17x</text>
+<line x1="707.9" x2="719.5" y1="190.0" y2="190.0" stroke="#666666" stroke-width="2"/>
+<circle cx="707.9" cy="190.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="719.5" cy="190.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="222.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">PicoRV32 processor</text>
+<text x="236.0" y="222.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">6,444</text>
+<path d="M250 211.0H257.7q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="267.7" y="222.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">5x</text>
+<line x1="690.5" x2="710.8" y1="218.0" y2="218.0" stroke="#666666" stroke-width="2"/>
+<circle cx="690.5" cy="218.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="710.8" cy="218.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="250.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">ChaCha cipher</text>
+<text x="236.0" y="250.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">12,506</text>
+<path d="M250 239.0H260.5q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="270.5" y="250.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">7x</text>
+<line x1="638.3" x2="699.2" y1="246.0" y2="246.0" stroke="#666666" stroke-width="2"/>
+<circle cx="638.3" cy="246.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="699.2" cy="246.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="278.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">AES</text>
+<text x="236.0" y="278.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">15,500</text>
+<path d="M250 267.0H267.3q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="277.3" y="278.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">10x</text>
+<line x1="618.0" x2="673.1" y1="274.0" y2="274.0" stroke="#666666" stroke-width="2"/>
+<circle cx="618.0" cy="274.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="673.1" cy="274.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="306.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">SHA-512</text>
+<text x="236.0" y="306.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">18,255</text>
+<path d="M250 295.0H282.6q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="292.6" y="306.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">18x</text>
+<line x1="681.8" x2="696.3" y1="302.0" y2="302.0" stroke="#666666" stroke-width="2"/>
+<circle cx="681.8" cy="302.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="696.3" cy="302.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="334.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">16 linked DSP blocks</text>
+<text x="236.0" y="334.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">23,294</text>
+<path d="M250 323.0H289.6q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="299.6" y="334.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">21x</text>
+<line x1="707.9" x2="728.2" y1="330.0" y2="330.0" stroke="#666666" stroke-width="2"/>
+<circle cx="707.9" cy="330.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="728.2" cy="330.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="362.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">128-point FFT</text>
+<text x="236.0" y="362.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">24,251</text>
+<path d="M250 351.0H289.0q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="299.0" y="362.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">21x</text>
+<line x1="806.5" x2="739.8" y1="358.0" y2="358.0" stroke="#666666" stroke-width="2"/>
+<circle cx="806.5" cy="358.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="739.8" cy="358.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="390.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">biRISC-V processor</text>
+<text x="236.0" y="390.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">50,767</text>
+<path d="M250 379.0H275.5q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="285.5" y="390.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">14x</text>
+<line x1="690.5" x2="716.6" y1="386.0" y2="386.0" stroke="#666666" stroke-width="2"/>
+<circle cx="690.5" cy="386.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="716.6" cy="386.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="418.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">Pipelined AES</text>
+<text x="236.0" y="418.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">92,752</text>
+<path d="M250 407.0H477.0q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="487.0" y="418.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">114x</text>
+<line x1="803.6" x2="789.1" y1="414.0" y2="414.0" stroke="#666666" stroke-width="2"/>
+<circle cx="803.6" cy="414.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="789.1" cy="414.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+<text x="16.0" y="446.0" fill="#191919" font-size="13" text-anchor="start" font-weight="normal">64 linked DSP blocks</text>
+<text x="236.0" y="446.0" fill="#666666" font-size="12" text-anchor="end" font-weight="normal">92,926</text>
+<path d="M250 435.0H290.2q3 0 3 3v8q0 3 -3 3H250z" fill="#257de0"/>
+<text x="300.2" y="446.0" fill="#191919" font-size="12" text-anchor="start" font-weight="normal">22x</text>
+<line x1="705.0" x2="725.3" y1="442.0" y2="442.0" stroke="#666666" stroke-width="2"/>
+<circle cx="705.0" cy="442.0" r="5" fill="#257de0" stroke="#ffffff" stroke-width="2"/>
+<circle cx="725.3" cy="442.0" r="5" fill="#f47230" stroke="#ffffff" stroke-width="2"/>
+</svg>
