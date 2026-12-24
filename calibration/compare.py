@@ -7,6 +7,8 @@ OpenSTA. The estimator runs twice on the same design:
 - "One number" gets the average activity seen in that simulation: the toggle rate
   of the primary inputs (without the clock) and the flip-flop outputs.
 - "Testbench" runs the same testbench itself and measures every net.
+
+Name some designs to compare only those.
 """
 import json
 import os
@@ -25,12 +27,18 @@ DESIGNS = {
     "fsm": ({"car_waiting": 1}, {"rst_n": (0, 1)}, {"main_light": 3, "side_light": 3}, True),
     "fifo": ({"write": 1, "read": 1, "din": 8}, {"rst": (1, 0)}, {"dout": 8, "full": 1, "empty": 1}, True),
     "multiplier": ({"a": 8, "b": 8}, {}, {"product": 16}, True),
+    "two_counters": ({}, {"rst": (1, 0), "en": (1, 1)}, {"small_count": 8, "big_count": 16}, True),
+    "mac": ({"a": 8, "b": 8}, {"rst": (1, 0)}, {"sum": 20}, True),
+    "dsp": ({"write": 1, "din": 8, "gain0": 8, "gain1": 8, "op": 3}, {"rst": (1, 0)},
+            {"result": 20, "full": 1}, True),
 }
+# Designs that use modules from other files.
+USES = {"two_counters": ["counter"], "mac": ["multiplier"], "dsp": ["fifo", "mac", "multiplier", "alu"]}
 
 
 def compare(work, caps, name, rate):
     random_in, held, outputs, clocked = DESIGNS[name]
-    path = os.path.join(ROOT, "designs", f"{name}.v")
+    paths = [os.path.join(ROOT, "designs", f"{n}.v") for n in [name, *USES.get(name, [])]]
     inputs = {**random_in, **{h: 1 for h in held}}
     names = (["clk"] if clocked else []) + list(inputs)
     y = ", ".join(f"o_{o}" for o in outputs)
@@ -40,8 +48,11 @@ def compare(work, caps, name, rate):
                + "".join(f"wire [{w - 1}:0] o_{o};\n" for o, w in outputs.items())
                + f"{name} dut({', '.join(f'.{n}({n})' for n in names)}, "
                + ", ".join(f".{o}(o_{o})" for o in outputs) + f");\nassign y = {{{y}}};\nendmodule\n")
-    with open(path) as f:
-        d = m.synthesise(work, f"{name}_{rate}", f.read() + wrapper, caps)
+    source = ""
+    for path in paths:
+        with open(path) as f:
+            source += f.read()
+    d = m.synthesise(work, f"{name}_{rate}", source + wrapper, caps)
     vectors = m.toggling(random_in, rate, CYCLES)
     for i, v in enumerate(vectors):
         v.update({h: values[i >= 2] for h, values in held.items()})
@@ -61,7 +72,7 @@ def compare(work, caps, name, rate):
     for how in (["--activity", f"{alpha:.4f}"], simulated):
         out = f"{d}/estimate"
         r = subprocess.run([os.path.join(ROOT, "rtlpower"), "--top", name, "--freq", "100",
-                            *how, "--out", out, path], capture_output=True, text=True)
+                            *how, "--out", out, *paths], capture_output=True, text=True)
         if r.returncode:
             sys.exit(f"rtlpower failed on {name}: {r.stdout}{r.stderr}")
         with open(f"{out}/report.json") as f:
@@ -74,13 +85,14 @@ def compare(work, caps, name, rate):
 
 
 def main():
+    chosen = sys.argv[1:] or list(DESIGNS)
     with tempfile.TemporaryDirectory(prefix="rtlpower-cmp-") as work:
         caps = m.prepare(work)
         print("| Design | Input toggle rate | Average activity | OpenSTA (uW) "
               "| One number (uW) | Difference | Testbench (uW) | Difference |")
         print("| --- | --- | --- | --- | --- | --- | --- | --- |")
         leakage = {}
-        for name in DESIGNS:
+        for name in chosen:
             for rate in ((0.5, 0.2) if DESIGNS[name][0] else (0.5,)):
                 n, r, a, est, ref, leakage[name] = compare(work, caps, name, rate)
                 print(f"| {n} | {'none' if r is None else r} | {a:.2f} | {ref:.1f} "

@@ -8,16 +8,18 @@ use File::Path qw(make_path);
 use File::Temp qw(tempdir);
 use FindBin qw($RealBin);
 use Getopt::Long;
+use JSON::PP qw(decode_json);
 
 my $usage = <<'END';
-Usage: rtlpower --top MODULE --freq MHZ [options] FILE.v ...
+Usage: rtlpower --freq MHZ [options] FILE.v ...
 
-  --top MODULE     top module name
+  --top MODULE     estimate this module and everything inside it. Without it,
+                   every separate design in the files gets its own estimate
   --freq MHZ       clock frequency in MHz
   --activity A     chance that an input bit changes in a clock cycle, 0 to 0.75
                    (default 0.5, which is random data)
   --testbench FILE simulate this testbench and count the real activity instead;
-                   it must create one instance of MODULE and call $finish
+                   it must create one instance of the top module and call $finish
                    (can be repeated; slower than --activity)
   --cycle NS       time per operation in the testbench, only for a design
                    with no clock
@@ -26,7 +28,7 @@ Usage: rtlpower --top MODULE --freq MHZ [options] FILE.v ...
   -I DIR           folder for `include files (can be repeated)
   -D NAME[=VALUE]  Verilog macro (can be repeated)
 
-Exit status: 0 done, 1 error, 3 done but some cells are not in the estimate.
+Exit status: 0 done, 1 error, 3 done but some cells or designs are not in the estimate.
 END
 
 sub fail { print STDERR "error: $_[0]\n"; exit 1 }
@@ -40,9 +42,8 @@ GetOptions('top=s' => \$top, 'freq=s' => \$freq, 'activity=s' => \$activity, 'vd
 if ($help) { print $usage; exit 0 }
 
 fail("give at least one Verilog file (see --help)") unless @ARGV;
-fail("--top is required (see --help)") unless defined $top;
 fail("--freq is required (see --help)") unless defined $freq;
-fail("'$top' is not a valid module name") unless $top =~ /^[A-Za-z_][A-Za-z0-9_\$]*$/;
+fail("'$top' is not a valid module name") if defined $top && $top !~ /^[A-Za-z_][A-Za-z0-9_\$]*$/;
 fail("use either --activity or --testbench, not both") if defined $activity && @testbench;
 fail("--cycle is only used with --testbench") if defined $cycle && !@testbench;
 $activity = 0.5 unless defined $activity;
@@ -64,11 +65,28 @@ if (defined $out) {
     $work = tempdir('rtlpower-XXXXXX', TMPDIR => 1, CLEANUP => 1);
 }
 
+my @read = map { qq(read_verilog -sv ) . join('', map { qq("-I$_" ) } @includes)
+                 . join('', map { "-D$_ " } @defines) . qq("$_") } @ARGV;
+my %place;                              # where each module is written
+my %inside = modules();
+my @tops = grep { my $m = $_; !grep { $_ ne $m && $inside{$_}{$m} } keys %inside } sort_by_file(keys %inside);
+my @notes;
+if (defined $top) {
+    # Say so when the files hold a design that is not part of this estimate.
+    my @others = grep { $_ ne $top && !$inside{$_}{$top} } @tops;
+    @notes = ("Not in this estimate: " . join(', ', @others) . ". These are separate designs in the same files.")
+        if @others && $inside{$top};
+} else {
+    fail("no design found in these files: a design needs a module with ports") unless @tops;
+    fail("a testbench tests one design, but these files hold " . @tops . " (" . join(', ', @tops)
+         . "). Choose one with --top") if @testbench && @tops > 1;
+    $top = $tops[0];
+    estimate_each() if @tops > 1;
+}
+
 # Every design goes through the same steps, because the steps decide which generic
 # cells appear. Registers stay as $dff or $adff, and memories become registers.
 # opt_share merges adders whose results are never needed at the same time.
-my @read = map { qq(read_verilog -sv ) . join('', map { qq("-I$_" ) } @includes)
-                 . join('', map { "-D$_ " } @defines) . qq("$_") } @ARGV;
 my @steps = (@read, "hierarchy -check -top $top", 'proc', 'flatten', 'opt_expr', 'opt_clean',
              'memory_collect', 'memory_map', 'opt_expr', 'opt_merge', 'opt_share', 'wreduce', 'opt_clean', 'check',
              'rename -enumerate',       # plain names that Icarus can read back
@@ -81,7 +99,7 @@ close $script;
 unlink "$work/netlist.json";
 my $status = system('yosys', '-q', '-l', "$work/yosys.log", '-s', "$work/yosys.ys");
 fail("cannot start yosys; run tools/setup_tools.sh first") if $status == -1;
-fail("Yosys could not read the design (see the message above)") if $status || !-e "$work/netlist.json";
+unreadable() if $status || !-e "$work/netlist.json";
 
 my @activity = @testbench ? ('--vcd', simulate()) : ('--activity', $activity);
 push @activity, '--cycle', $cycle if defined $cycle;
@@ -90,9 +108,76 @@ $ENV{PYTHONPATH} = $RealBin;
 $ENV{PYTHONDONTWRITEBYTECODE} = 1;
 $status = system('python3', '-m', 'engine', "$work/netlist.json", '--top', $top, '--freq', $freq,
                  @activity, '--vdd', $vdd, (defined $out ? ('--out', $work) : ()),
-                 map { ('--source', $_) } @ARGV);
+                 (map { ('--note', $_) } @notes), map { ('--source', $_) } @ARGV);
 fail("cannot start python3") if $status == -1;
 exit($status >> 8);
+
+# Which modules each module contains, at any depth. A module without ports is a
+# testbench, not a design, so it is left out.
+sub modules {
+    my $list = "$work/modules.json";
+    unlink $list;
+    spew("$work/modules.ys", join("\n", @read, 'proc', qq(write_json "$list"), ''));
+    open my $keep, '>&', \*STDERR;
+    open STDERR, '>', "$work/modules.log" or fail("cannot write to '$work'");
+    my $status = system('yosys', '-q', '-s', "$work/modules.ys");
+    open STDERR, '>&', $keep;
+    fail("cannot start yosys; run tools/setup_tools.sh first") if $status == -1;
+    if ($status || !-e $list) {
+        return () if defined $top;       # the estimate itself will show any real problem
+        print STDERR slurp("$work/modules.log");
+        unreadable();
+    }
+    my $all = decode_json(slurp($list))->{modules};
+    delete $all->{$_} for grep { !%{ $all->{$_}{ports} } || $all->{$_}{attributes}{blackbox} } keys %$all;
+    my %order = map { $ARGV[$_] => $_ } 0 .. $#ARGV;
+    my %inside;
+    for my $name (keys %$all) {
+        my ($file, $line) = ($all->{$name}{attributes}{src} // '') =~ /^(.*?):(\d+)/;
+        $place{$name} = [$order{ $file // '' } // @ARGV, $line // 0];
+        my @todo = $name;
+        while (defined(my $m = shift @todo)) {
+            for my $cell (values %{ $all->{$m}{cells} }) {
+                (my $type = $cell->{type}) =~ s/^\$array:\d+:\d+:\\?//;
+                push @todo, $type if $all->{$type} && !$inside{$name}{$type}++;
+            }
+        }
+    }
+    return %inside, map { $_ => {} } grep { !$inside{$_} } keys %$all;
+}
+
+sub sort_by_file {
+    return sort { $place{$a}[0] <=> $place{$b}[0] || $place{$a}[1] <=> $place{$b}[1] || $a cmp $b } @_;
+}
+
+# Estimate each separate design in its own process and folder, then print one report.
+# In the child process this returns, and the rest of the program handles its design.
+sub estimate_each {
+    for my $name (@tops) {
+        fail("module name '$name' is not supported") unless $name =~ /^[A-Za-z_][A-Za-z0-9_\$]*$/;
+        my $folder = "$work/$name";
+        make_path($folder);
+        unlink "$folder/report.json", "$folder/report.txt";
+        my $child = fork() // fail("cannot start another process: $!");
+        if (!$child) {
+            ($top, $work, $out) = ($name, $folder, $folder);
+            open STDOUT, '>', "$work/output.txt" or exit 1;
+            open STDERR, '>', "$work/errors.txt" or exit 1;
+            return;
+        }
+        waitpid $child, 0;
+    }
+    $ENV{PYTHONPATH} = $RealBin;
+    $ENV{PYTHONDONTWRITEBYTECODE} = 1;
+    my $status = system('python3', '-m', 'engine.combine', $work, @tops);
+    exit($status == -1 ? 1 : $status >> 8);
+}
+
+sub unreadable {
+    my @testbenches = grep { slurp($_) =~ /\$(?:finish|dumpvars)\b/ } @ARGV;
+    fail("Yosys could not read the design (see the message above)"
+         . (@testbenches ? ". This looks like a testbench, so give it with --testbench instead: @testbenches" : ''));
+}
 
 sub slurp { open my $f, '<', $_[0] or fail("cannot read '$_[0]': $!"); local $/; return <$f> }
 sub spew  { open my $f, '>', $_[0] or fail("cannot write '$_[0]': $!"); print $f $_[1]; close $f }

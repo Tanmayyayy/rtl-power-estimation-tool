@@ -19,6 +19,16 @@
   netlist is simulated instead of the RTL because the nets between generic cells do
   not exist in the RTL. The whole simulation is counted, including the reset.
 
+## Designs made of several modules
+
+Yosys replaces every instance with its contents before the estimate, so a module that
+is used twice is counted twice, with the parameters of each copy. Registers or logic
+that do exactly the same thing in two copies are kept once, as in real synthesis.
+
+A top module is one that no other module uses. If the files hold several, they are
+separate designs. Each gets its own estimate, because the tool cannot know whether
+they would share a chip, a clock or an activity.
+
 ## Where the energies come from
 
 `calibration/calibrate.py` measures them once and writes
@@ -76,6 +86,11 @@ energy model and not a guessed activity. "Testbench" runs the same testbench its
 | fifo | 0.2 | 0.07 | 420.8 | 386.2 | -8% | 420.4 | 0% |
 | multiplier | 0.5 | 0.49 | 525.3 | 519.7 | -1% | 522.7 | 0% |
 | multiplier | 0.2 | 0.26 | 397.7 | 426.1 | +7% | 391.7 | -2% |
+| two_counters | none | 0.15 | 144.0 | 152.9 | +6% | 155.5 | +8% |
+| mac | 0.5 | 0.45 | 755.9 | 760.0 | +1% | 766.9 | +1% |
+| mac | 0.2 | 0.30 | 623.5 | 653.8 | +5% | 629.3 | +1% |
+| dsp | 0.5 | 0.19 | 1686.2 | 1901.9 | +13% | 1813.8 | +8% |
+| dsp | 0.2 | 0.11 | 1409.4 | 1550.0 | +10% | 1526.1 | +8% |
 
 - The testbench is closer in most cases, because activity really does differ from
   cell to cell.
@@ -85,7 +100,9 @@ energy model and not a guessed activity. "Testbench" runs the same testbench its
   number, but is 7% high once every cell has its own activity.
 - The reference also leaves out wires, clock buffers and glitches. It is not a
   measurement of a real chip.
-- Five small designs do not prove an accuracy figure.
+- The last three designs are built from other modules (`dsp` has three levels). Their
+  errors are in the same range as those of the single modules.
+- Eight small designs do not prove an accuracy figure.
 
 ## Leakage
 
@@ -113,6 +130,12 @@ voltage.
 | fifo | 100 C | 381 | 535 | +40% |
 | multiplier | 25 C | 1.36 | 1.37 | +1% |
 | multiplier | 100 C | 450 | 453 | +1% |
+| two_counters | 25 C | 0.397 | 0.567 | +43% |
+| two_counters | 100 C | 138 | 194 | +40% |
+| mac | 25 C | 1.86 | 1.97 | +6% |
+| mac | 100 C | 625 | 659 | +6% |
+| dsp | 25 C | 5.97 | 7.37 | +23% |
+| dsp | 100 C | 1990 | 2470 | +24% |
 
 - For these designs, leakage at 25 C is far below a thousandth of the dynamic power
   at 100 MHz. At 100 C it is roughly 300 times larger, but still small.

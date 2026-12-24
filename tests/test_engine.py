@@ -155,7 +155,7 @@ class CommandLine(unittest.TestCase):
             path = os.path.join(d, "design.v")
             with open(path, "w") as f:
                 f.write(source)
-            r = self.run_tool("--top", top, "--freq", "100", "--out", os.path.join(d, "out"), *args, path)
+            r = self.run_tool(*(["--top", top] if top else []), "--freq", "100", "--out", os.path.join(d, "out"), *args, path)
             result = None
             if os.path.exists(os.path.join(d, "out", "report.json")):
                 with open(os.path.join(d, "out", "report.json")) as f:
@@ -179,6 +179,67 @@ class CommandLine(unittest.TestCase):
             "module inv(input a, output y); assign y = ~a; endmodule\n"
             "module t(input [1:0] a, output [1:0] y); inv u0(a[0], y[0]); inv u1(a[1], y[1]); endmodule", "t")
         self.assertEqual((r.returncode, result["generic_cells"]), (0, {"$not": 2}))
+
+    def designs(self, *names, args=()):
+        """Run on files in designs/ and return the process and report.json."""
+        with tempfile.TemporaryDirectory() as out:
+            r = self.run_tool("--freq", "100", "--out", out, *args,
+                              *(os.path.join(ROOT, "designs", f"{n}.v") for n in names))
+            path = os.path.join(out, "report.json")
+            result = None
+            if os.path.exists(path):
+                with open(path) as f:
+                    result = json.load(f)
+            return r, result
+
+    def test_every_copy_of_a_module_counts(self):
+        _, both = self.designs("two_counters", "counter")
+        alone = 0
+        for width in (8, 16):
+            _, one = self.estimate(
+                "module counter #(parameter WIDTH = 8) (input clk, rst, en, output reg [WIDTH-1:0] count);"
+                "always @(posedge clk) if (rst) count <= 0; else if (en) count <= count + 1'b1; endmodule\n"
+                f"module t(input clk, rst, en, output [{width - 1}:0] c); counter #({width}) u(clk, rst, en, c); endmodule",
+                "t")
+            alone += one["dynamic_power_w"]
+        self.assertEqual(both["top"], "two_counters")
+        self.assertAlmostEqual(both["dynamic_power_w"] / alone, 1, places=6)
+
+    def test_three_levels_need_no_top(self):
+        files = ("alu", "multiplier", "fifo", "dsp", "mac")
+        r, result = self.designs(*files)
+        self.assertEqual((r.returncode, result["top"], result["warnings"]), (0, "dsp", []))
+        # Both multipliers get the same sample, so Yosys keeps one copy of that 8-bit register.
+        self.assertEqual(result["register_bits"], 72 + 2 * (32 + 20) + 20 - 8)
+        _, named = self.designs(*files, args=("--top", "dsp"))
+        self.assertEqual(result["dynamic_power_w"], named["dynamic_power_w"])
+        r, _ = self.designs(*files, args=("--testbench", os.path.join(ROOT, "designs", "dsp_tb.v")))
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_separate_designs(self):
+        r, result = self.designs("fsm", "mac", "multiplier", "fifo")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual([d["top"] for d in result["designs"]], ["fsm", "mac", "fifo"])
+        for d in result["designs"]:
+            files = {"mac": ("mac", "multiplier")}.get(d["top"], (d["top"],))
+            self.assertEqual(d["dynamic_power_w"], self.designs(*files)[1]["dynamic_power_w"])
+        r, result = self.designs("fsm", "fifo", args=("--top", "fsm"))
+        self.assertIn("Not in this estimate: fifo", result["warnings"][0])
+        r, _ = self.designs("fsm", "counter", args=("--testbench", os.path.join(ROOT, "designs", "counter_tb.v")))
+        self.assertIn("Choose one with --top", r.stderr)
+
+    def test_one_bad_design_does_not_hide_the_others(self):
+        r, result = self.designs("mac", "fsm")          # multiplier.v is missing
+        self.assertEqual(r.returncode, 3)
+        self.assertEqual([d["top"] for d in result["designs"]], ["fsm"])
+        self.assertIn("multiplier", result["failed"]["mac"])
+
+    def test_instance_arrays_and_testbench_files(self):
+        r, result = self.estimate("module t(input [1:0] a, output [1:0] y); inv u[1:0](a, y); endmodule\n"
+                                  "module inv(input a, output y); assign y = ~a; endmodule", None)
+        self.assertEqual((result["top"], result["generic_cells"]), ("t", {"$not": 2}))
+        r, _ = self.designs("counter", "counter_tb")
+        self.assertIn("looks like a testbench", r.stderr)
 
     def test_unsupported_cell_sets_exit_status(self):
         r, result = self.estimate("module t(input [7:0] a, b, output [7:0] y); assign y = a / b; endmodule", "t")
@@ -229,7 +290,7 @@ class CommandLine(unittest.TestCase):
 
     def test_errors_are_readable(self):
         good = os.path.join(ROOT, "designs", "counter.v")
-        for args in (["--freq", "100", good], ["--top", "counter", good],
+        for args in (["--freq", "100"], ["--top", "counter", good],
                      ["--top", "nope", "--freq", "100", good],
                      ["--top", "counter", "--freq", "fast", good],
                      ["--top", "counter", "--freq", "100", "--activity", "2", good],

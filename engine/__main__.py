@@ -21,11 +21,13 @@ def main():
     p.add_argument("--vdd", type=float, required=True)
     p.add_argument("--out", help="folder for report.txt and report.json")
     p.add_argument("--source", action="append", default=[], help="Verilog file name to show")
+    p.add_argument("--note", action="append", default=[], help="extra warning for the report")
     a = p.parse_args()
     try:
         cells = netlist.load(a.netlist, a.top)
         measured = activity.Activity(a.netlist, a.vcd, a.top, cells, a.cycle) if a.vcd else None
         e = model.estimate(cells, a.vdd, a.freq * 1e6, a.activity, activity=measured)
+        e.warnings.extend(a.note)
         out = report.text(e, a.top, a.source)
         if a.out:
             with open(os.path.join(a.out, "report.txt"), "w") as f:

@@ -12,6 +12,7 @@ namespace eval gui {
                      bar #257de0 error #b3261e}
     variable barHeight 16
     variable rowHeight 32
+    variable tableRows 6    ;# designs shown before the table scrolls
 
     # What the user has entered.
     variable in
@@ -19,9 +20,14 @@ namespace eval gui {
     variable files {}       ;# full paths
     variable fileNames {}   ;# the same files as shown in the list
 
+    variable every "All separate designs"   ;# choice in the Top module box
+    variable suggested ""   ;# top module this window filled in by itself
+
     variable run ""         ;# channel of the running command, or empty
     variable output ""      ;# everything the command has printed
-    variable result {}      ;# parsed report.json of the last good run
+    variable designs {}     ;# results of the last good run, one for each design
+    variable failed {}      ;# designs without a result, and why
+    variable result {}      ;# the design being shown
     variable work ""        ;# folder with the files of the last run
     variable stopped 0
 }
@@ -67,7 +73,8 @@ proc gui::watts {w} {
     return "[format %.[expr {$n < 10 ? 2 : $n < 100 ? 1 : 0}]f $n] $unit"
 }
 
-# Modules in the chosen files, with those that no other module uses first.
+# Modules in the chosen files, in two lists: those that no other module uses, and
+# the rest. This only fills the Top module box; rtlpower does its own check.
 proc gui::modules {paths} {
     set names {}
     set all ""
@@ -86,7 +93,7 @@ proc gui::modules {paths} {
         if {[regexp "(?:^|\[;\\s\])$n\\s+(?:#\\s*\\(.*?\\)\\s*)?\[A-Za-z_\]\\w*\\s*\\(" \
                  [regsub -all "\\mmodule\\s+$n\\M" $all " "]]} { lappend used $n } else { lappend tops $n }
     }
-    return [concat $tops $used]
+    return [list $tops $used]
 }
 
 # ---------------------------------------------------------------- window
@@ -108,6 +115,9 @@ proc gui::style {} {
     ttk::style map TRadiobutton -background [list active $color(panel)]
     ttk::style configure Run.TButton -font GuiTitle -background $color(bar) -foreground white
     ttk::style map Run.TButton -background [list disabled $color(line) active #1f6bc2]
+    ttk::style configure Treeview -background $color(panel) -fieldbackground $color(panel) -rowheight 24
+    ttk::style configure Treeview.Heading -font GuiSmall -foreground $color(muted) -relief flat
+    ttk::style map Treeview -background [list selected $color(bar)] -foreground [list selected white]
     ttk::style configure TNotebook -background $color(page)
     ttk::style configure TNotebook.Tab -padding {12 5} -background $color(page) -foreground $color(muted)
     ttk::style map TNotebook.Tab -background [list selected $color(panel)] -foreground [list selected $color(text)]
@@ -116,7 +126,7 @@ proc gui::style {} {
 
 proc gui::build {} {
     wm title . "RTL Power Estimator"
-    wm minsize . 860 600
+    wm minsize . 960 620
     style
     ttk::frame .in -style Panel.TFrame -padding 16
     ttk::frame .out -padding {12 0 0 0}
@@ -196,6 +206,8 @@ proc gui::buildResults {w} {
 
     set s [ttk::frame $w.tabs.summary -style Panel.TFrame -padding 20]
     $w.tabs add $s -text "Results"
+    buildTable $s.table
+    grid $s.table - - -sticky ew -pady {0 14}
     grid [ttk::label $s.name -text "Dynamic power" -style Title.TLabel] - - -sticky w
     grid [ttk::label $s.total -text "\u2013" -style Hero.TLabel] - - -sticky w
     grid [ttk::label $s.note -text "Add your Verilog files, then press Run." -style Muted.TLabel] - - -sticky w
@@ -215,9 +227,9 @@ proc gui::buildResults {w} {
     grid [message $s.warn -background $color(panel) -foreground $color(text) -font GuiBody -anchor w \
               -justify left -width 520] - - -sticky ew
     bind $s.warn <Configure> { %W configure -width [expr {max(200, %w - 10)}] }
-    grid remove $s.warntitle $s.warn
+    grid remove $s.table $s.warntitle $s.warn
     grid columnconfigure $s 0 -weight 1
-    grid rowconfigure $s 5 -weight 1
+    grid rowconfigure $s 6 -weight 1
 
     set r [ttk::frame $w.tabs.report -style Panel.TFrame -padding 6]
     $w.tabs add $r -text "Full report"
@@ -226,6 +238,22 @@ proc gui::buildResults {w} {
         [ttk::scrollbar $r.bar -command "$r.text yview"] -sticky nsew
     grid columnconfigure $r 0 -weight 1
     grid rowconfigure $r 0 -weight 1
+}
+
+# Shown only when a run gives more than one design. Click a row to see its details.
+proc gui::buildTable {w} {
+    ttk::frame $w -style Panel.TFrame
+    ttk::treeview $w.list -columns {design dynamic leakage note} -show headings -selectmode browse \
+        -yscrollcommand "$w.bar set"
+    ttk::scrollbar $w.bar -command "$w.list yview"
+    foreach {id title width anchor} {design "Design" 130 w dynamic "Dynamic power" 100 e
+                                     leakage "Leakage at 25 \u00b0C" 120 e note "" 110 w} {
+        $w.list heading $id -text $title -anchor $anchor
+        $w.list column $id -width $width -anchor $anchor
+    }
+    grid $w.list $w.bar -sticky nsew
+    grid columnconfigure $w 0 -weight 1
+    bind $w.list <<TreeviewSelect>> gui::pickDesign
 }
 
 # ---------------------------------------------------------------- inputs
@@ -255,9 +283,15 @@ proc gui::updateModules {} {
     variable in
     variable fileNames
     set fileNames [lmap p $files { file tail $p }]
-    set names [modules $files]
+    variable every
+    variable suggested
+    lassign [modules $files] tops used
+    set names [concat $tops $used]
+    if {[llength $tops] > 1} { set names [linsert $names 0 $every] }
     .in.buildDesign.top configure -values $names
-    if {$in(top) ni $names} { set in(top) [lindex $names 0] }
+    # Keep a module the user chose, as long as it is still there.
+    if {$in(top) eq $suggested || $in(top) ni $names} { set in(top) [lindex $names 0] }
+    set suggested [lindex $names 0]
 }
 
 proc gui::pickTestbench {} {
@@ -293,7 +327,9 @@ proc gui::arguments {} {
     foreach {key name} {freq "frequency" vdd "supply voltage"} {
         if {[string trim $in($key)] eq ""} { error "Enter the $name." }
     }
-    set args [list --top [string trim $in(top)] --freq [string trim $in(freq)] --vdd [string trim $in(vdd)]]
+    variable every
+    set args [list --freq [string trim $in(freq)] --vdd [string trim $in(vdd)]]
+    if {$in(top) ne $every} { lappend args --top [string trim $in(top)] }
     if {$in(mode) eq "testbench"} {
         if {$in(testbench) eq ""} { error "Choose a testbench, or use one number for the activity." }
         lappend args --testbench $in(testbench)
@@ -370,17 +406,19 @@ proc gui::finish {status} {
         if {![llength $lines]} { set lines [list "rtlpower failed. The Full report tab has its output."] }
         # Name the boxes of this window instead of the command's options.
         fail [string map {"with --cycle NS" "in Time per step" --freq Frequency --vdd "Supply voltage"
-                          --activity Activity --top "Top module"} [join [lrange $lines 0 5] \n]]
+                          --activity Activity "with --top" "in Top module"
+                          "with --testbench" "as the Testbench"} [join [lrange $lines 0 5] \n]]
         return
     }
     if {[catch {
         set f [open [file join $work report.json]]
         fconfigure $f -encoding utf-8
-        set result [json [read $f]]
+        set data [json [read $f]]
         close $f
-        showResult
+        showDesigns $data
     } message]} {
-        set result {}
+        clear
+        showText $output
         fail "Could not read the report: $message"
     }
 }
@@ -388,15 +426,23 @@ proc gui::finish {status} {
 # ---------------------------------------------------------------- results
 
 proc gui::clear {} {
+    variable designs {}
+    variable failed {}
+    grid remove .out.tabs.summary.table
+    clearDesign
+    .in.buildButtons.save state disabled
+    showText ""
+}
+
+proc gui::clearDesign {} {
     variable result {}
     set s .out.tabs.summary
     foreach label [list $s.total $s.tiles.seq $s.tiles.comb $s.tiles.l25 $s.tiles.l100] {
         $label configure -text "\u2013"
     }
     $s.note configure -text ""
+    $s.name configure -text "Dynamic power"
     grid remove $s.warntitle $s.warn
-    .in.buildButtons.save state disabled
-    showText ""
     drawChart
 }
 
@@ -420,6 +466,54 @@ proc gui::fail {message} {
     .out.tabs.summary.note configure -text "No result."
     .out.tabs select 0
     notice "Problem" $message $color(error)
+}
+
+# A run gives either one design or a list of separate ones.
+proc gui::showDesigns {data} {
+    variable designs
+    variable failed
+    variable result
+    variable tableRows
+    .in.buildButtons.save state !disabled
+    if {![dict exists $data designs]} {
+        set designs [list $data]
+        set result $data
+        showResult
+        return
+    }
+    set designs [dict get $data designs]
+    set failed [dict get $data failed]
+    set t .out.tabs.summary.table.list
+    $t delete [$t children {}]
+    foreach d $designs {
+        $t insert {} end -id [dict get $d top] -values [list [dict get $d top] [watts [dict get $d dynamic_power_w]] \
+            [watts [dict get $d leakage at_temperature_c 25 total_w]] \
+            [expr {[dict get $d complete] eq "true" ? "" : "  Incomplete"}]]
+    }
+    foreach name [dict keys $failed] { $t insert {} end -id $name -values [list $name \u2013 \u2013 "  No result"] }
+    set rows [llength [$t children {}]]
+    $t configure -height [expr {min($rows, $tableRows)}]
+    if {$rows > $tableRows} { grid .out.tabs.summary.table.bar } else { grid remove .out.tabs.summary.table.bar }
+    grid .out.tabs.summary.table
+    $t selection set [list [lindex [$t children {}] 0]]
+}
+
+proc gui::pickDesign {} {
+    variable designs
+    variable failed
+    variable result
+    variable color
+    set name [lindex [.out.tabs.summary.table.list selection] 0]
+    if {$name eq ""} return
+    clearDesign
+    .out.tabs.summary.name configure -text "Dynamic power of $name"
+    if {[dict exists $failed $name]} {
+        .out.tabs.summary.note configure -text "No result."
+        notice "Problem" [dict get $failed $name] $color(error)
+        return
+    }
+    foreach d $designs { if {[dict get $d top] eq $name} { set result $d } }
+    showResult
 }
 
 proc gui::showResult {} {
@@ -452,7 +546,6 @@ proc gui::showResult {} {
     } elseif {[llength $warnings]} {
         notice "Warnings" [join $warnings \n] $color(text)
     }
-    .in.buildButtons.save state !disabled
     drawChart
 }
 
@@ -464,6 +557,7 @@ proc gui::drawChart {} {
     variable rowHeight
     set c .out.tabs.summary.chart
     $c delete all
+    $c configure -height 1
     if {![dict size $result]} return
     set rows [dict get $result breakdown_w]
     set total [dict get $result dynamic_power_w]
@@ -489,9 +583,10 @@ proc gui::drawChart {} {
 
 proc gui::save {{path ""}} {
     variable work
-    variable result
+    variable designs
     if {$path eq ""} {
-        set path [tk_getSaveFile -title "Save report" -initialfile "[dict get $result top]_power.txt" \
+        set name [expr {[llength $designs] == 1 ? "[dict get [lindex $designs 0] top]_power" : "designs_power"}]
+        set path [tk_getSaveFile -title "Save report" -initialfile $name.txt \
                       -defaultextension .txt -filetypes {{"Text report" .txt} {"JSON data" .json}}]
     }
     if {$path eq ""} return
