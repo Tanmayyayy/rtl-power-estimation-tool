@@ -53,12 +53,12 @@ Check that everything works:
   `dsp` are built from the other modules; the top of each file says which it needs
 - `docs/power-model.md` - the method, its results and its limits
 - `docs/tools-guide.md` - what each tool does and how to use it
-- `tools/setup_tools.sh` - installs the pinned Yosys 0.30+48, OpenSTA 2.4.0 and
-  Verilator 5.009
+- `tools/setup_tools.sh` - installs the pinned Yosys 0.30+48, and with `--all`
+  also OpenSTA 2.4.0 and Verilator 5.009
 
 ## Tools
 
-    tools/setup_tools.sh          # once; needs Docker and x86_64 Linux
+    tools/setup_tools.sh          # once; needs x86_64 Linux, not Docker
     yosys -V                      # runs without Docker
     EDA_USE_DOCKER=1 yosys -V     # same version, inside the image
 

@@ -1,7 +1,8 @@
 # Tools guide
 
-What each tool on this VM does and how to start it. The commands were checked on
-the VM on 2026-12-24, except where marked.
+What each chip design tool used around this project does, and how to start it. "The VM"
+is the Ubuntu 22.04 machine the project was built on. The commands were checked there on
+2026-12-24, except where marked.
 
 ## At a glance
 
@@ -24,8 +25,10 @@ compare against. The other tools are for simulation and for RTL-to-GDSII work.
 ## Why some tools need Docker
 
 Ubuntu does not include the versions OpenLane was tested with, so OpenLane ships
-them all in one Docker image. `tools/setup_tools.sh` copies Yosys, OpenSTA and
-Verilator out of it, so those three are the same version with or without Docker.
+them all in one Docker image. An image is a set of plain archives, so
+`tools/setup_tools.sh --all` downloads the few archives that hold Yosys, OpenSTA and
+Verilator, checks them, and unpacks those programs. It does not need Docker, and the
+three are the same version with or without it.
 Magic, Netgen and OpenROAD stay in the image because this project does not use
 them.
 
@@ -111,7 +114,8 @@ is too small. The 8-bit counter failed this way and passed after adding this to
 
 - **`yosys` or `sta` not found:** open a new terminal, or run
   `tools/setup_tools.sh` again.
-- **OpenLane image missing:** run `tools/setup_tools.sh`, which downloads it again.
+- **OpenLane image missing:** `cd ~/OpenLane` and run `make pull-openlane`, which downloads
+  it again. Only the tools marked "Yes" in the table need it.
 - **Free disk space:** `docker system prune -a` also deletes the OpenLane image
   if nothing is using it. Yosys, OpenSTA and Verilator keep working without it.
 
