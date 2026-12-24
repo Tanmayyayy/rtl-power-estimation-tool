@@ -145,7 +145,10 @@ def _pmux(cell):
 def _multiply(cell):
     a, b = _operand_width(cell, "A"), _operand_width(cell, "B")
     if a and b:
-        return _block(MULTIPLY, "mul", math.sqrt(a * b))
+        # A multiplier adds up a x b one-bit products. Those above the output are not built.
+        y = len(cell.pins["Y"])
+        products = sum(max(0, min(b, y - i)) for i in range(a))
+        return _block(MULTIPLY, "mul", math.sqrt(products))
     if not a and not b:
         return []
     # A constant multiplier is a few additions of shifted copies.
@@ -163,15 +166,24 @@ def _shift(cell):
         if not live(cell.pins["A"]):        # fixed contents
             return _lookup(amount, len(cell.pins["A"]) // width, width, _value(cell.pins["A"]))
         return _block(SELECT, "bit_select", live(cell.pins["A"]) / width, width)
-    width = max(live(cell.pins["A"]), 1)
+    a, y = live(cell.pins["A"]), len(cell.pins["Y"])
+    if a <= 1:      # such as 1 << n, which switches on one output
+        return _block(SELECT, "decode", min(y, 2 ** amount)) if a or _value(cell.pins["A"]) else []
+    if cell.type == "$shift":
+        return Unsupported("shift in both directions")
     op = {"$shl": "shl", "$sshl": "shl", "$shr": "shr"}.get(cell.type, "sshr")
     if op == "sshr" and not cell.params.get("A_SIGNED"):
         op = "shr"
-    if width == 1:
-        return _block(SHIFT, "and", 1)
-    # The table is measured with log2(width) shift stages.
-    stages = min(1.0, amount / math.ceil(math.log2(width)))
-    return _block(SHIFT, op, width, stages)
+    # The table is measured with the same width in and out, and log2(width) stages that
+    # shift by 1, 2, 4 and so on. Count the bits that each stage really has to select.
+    wide = y if op == "shl" else a
+    selected = 0
+    for k in range(min(amount, math.ceil(math.log2(max(wide, 2))))):
+        if op == "shl":     # a narrow input spreads out from stage to stage
+            selected += min(y, a + 2 ** k - 1)
+        else:               # a narrow output needs fewer bits from the later stages
+            selected += min(a, math.ceil(a / 2 ** (k + 1)) * min(y, 2 ** (k + 1)))
+    return _block(SHIFT, op, wide, selected / (wide * math.ceil(math.log2(max(wide, 2)))))
 
 
 def _lookup(address_bits, entries, width, contents):
@@ -210,7 +222,7 @@ HANDLERS = {
     "$reduce_xor": _reduce, "$reduce_xnor": _reduce, "$logic_not": _reduce,
     "$logic_and": _logic, "$logic_or": _logic,
     "$mux": _mux, "$pmux": _pmux,
-    "$shl": _shift, "$shr": _shift, "$sshl": _shift, "$sshr": _shift, "$shiftx": _shift,
+    "$shl": _shift, "$shr": _shift, "$sshl": _shift, "$sshr": _shift, "$shift": _shift, "$shiftx": _shift,
     "$mem_v2": _memory,
     "$dff": _register, "$adff": _register,
 }

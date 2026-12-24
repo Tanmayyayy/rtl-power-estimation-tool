@@ -76,6 +76,10 @@ def jobs():
     for w in WIDTHS[1:]:
         ins = {"a": w, "s": w.bit_length() - 1}
         yield "bit_select", w, 0, simple("a[s]", ins, 1), ins, 1, None, None
+    # One-hot decoder; size = number of outputs.
+    for n in [2, 4, 8, 16, 32, 64, 128, 256]:
+        ins = {"a": n.bit_length() - 1}
+        yield "decode", n, 0, simple(f"{n}'d1 << a", ins, n), ins, n, None, None
     # Lookup table with fixed, random contents, per output bit; size = number of entries.
     for n in [4, 8, 16, 32, 64, 128, 256, 512, 1024]:
         rnd = random.Random(n)

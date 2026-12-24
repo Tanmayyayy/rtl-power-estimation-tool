@@ -156,10 +156,10 @@ def read_vcd(path):
     return ports, pins
 
 
-def simulate(d, tag, inputs, output_width, vectors, clock=None):
+def simulate(d, tag, inputs, output_width, vectors, clock=None, settle=2):
     """Drive the mapped netlist. `vectors` is a list of {port: value}, one per cycle.
 
-    The first two entries settle the design and are not measured.
+    The first `settle` entries bring the design to a known state and are not measured.
     """
     lines = ["`timescale 1ns/1ps", "module tb;"]
     lines += [f"reg [{w - 1}:0] {p} = 0;" for p, w in inputs.items()]
@@ -171,7 +171,7 @@ def simulate(d, tag, inputs, output_width, vectors, clock=None):
     lines.append("initial begin #1;")
     last = {}
     for i, v in enumerate(vectors):
-        if i == 2:
+        if i == settle:
             lines.append(f'$dumpfile("{tag}.vcd"); $dumpvars(0, u);')
         lines += [f"{p} = {inputs[p]}'h{x:x};" for p, x in v.items() if last.get(p) != x]
         last.update(v)

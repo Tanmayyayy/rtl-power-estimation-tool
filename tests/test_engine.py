@@ -65,6 +65,21 @@ class Classification(unittest.TestCase):
         self.assertEqual(blocks(cell("$shl", A=8, B="110", Y=8)), [])
         self.assertEqual(blocks(cell("$shl", A=8, B=3, Y=8)), [("shl", 8, 1)])
 
+    def test_narrow_products_and_shifts(self):
+        # An 8 x 8 multiplier that keeps 8 bits needs 36 of the 64 one-bit products.
+        self.assertEqual(blocks(cell("$mul", A=8, B=8, Y=8)), [("mul", 6, 1)])
+        (op, size, share), = blocks(cell("$shl", A=8, B=5, Y=32))
+        self.assertEqual((op, size, share * 32 * 5), ("shl", 32, 8 + 9 + 11 + 15 + 23))
+        (op, size, share), = blocks(cell("$shr", A=64, B=6, Y=8))
+        self.assertEqual((op, size, share * 64 * 6), ("shr", 64, 64 * 3 + 32 + 16 + 8))
+        self.assertEqual(blocks(cell("$shr", A=32, B=5, Y=32)), [("shr", 32, 1)])
+
+    def test_decoders(self):
+        self.assertEqual(blocks(cell("$shl", A="1", B=3, Y=8)), [("decode", 8, 1)])
+        self.assertEqual(blocks(cell("$shl", A="1", B=5, Y=20)), [("decode", 20, 1)])
+        self.assertEqual(blocks(cell("$shl", A="0", B=3, Y=8)), [])
+        self.assertIsInstance(classify(cell("$shift", A=8, B=4, Y=8)), Unsupported)
+
     def test_lookup_tables(self):
         self.assertEqual(blocks(cell("$shiftx", A="0110" * 32, B=5, Y=8)), [("lookup", 16, 8)])
         self.assertEqual(blocks(cell("$shiftx", A="0" * 128, B=4, Y=8)), [])
@@ -247,7 +262,7 @@ class CommandLine(unittest.TestCase):
                                   "module inv(input a, output y); assign y = ~a; endmodule", None)
         self.assertEqual((result["top"], result["generic_cells"]), ("t", {"$not": 2}))
         r, _ = self.designs("counter", "counter_tb")
-        self.assertIn("looks like a testbench", r.stderr)
+        self.assertIn("If this is a testbench", r.stderr)
 
     def test_lookup_table_styles_cost_the_same(self):
         values = [(i * 37 + 11) ^ (i * i) & 255 for i in range(16)]
@@ -271,6 +286,14 @@ class CommandLine(unittest.TestCase):
                                       "endcase endmodule", "t", "--testbench", path, "--cycle", "10")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertGreater(result["dynamic_power_w"], 0)
+
+    def test_include_folder_and_macro(self):
+        with tempfile.TemporaryDirectory(prefix="with space ") as d:
+            with open(os.path.join(d, "width.vh"), "w") as f:
+                f.write("`define WIDTH 5\n")
+            r, result = self.estimate('`include "width.vh"\nmodule t(input [`WIDTH-1:0] a, output [`WIDTH-1:0] y);'
+                                      "`ifdef INVERT assign y = ~a; `endif endmodule", "t", "-I", d, "-D", "INVERT")
+        self.assertEqual((r.returncode, result["generic_cells"]), (0, {"$not": 1}), r.stderr)
 
     def test_unsupported_cell_sets_exit_status(self):
         r, result = self.estimate("module t(input [7:0] a, b, output [7:0] y); assign y = a / b; endmodule", "t")

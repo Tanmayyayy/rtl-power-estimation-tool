@@ -65,7 +65,12 @@ if (defined $out) {
     $work = tempdir('rtlpower-XXXXXX', TMPDIR => 1, CLEANUP => 1);
 }
 
-my @read = map { qq(read_verilog -sv ) . join('', map { qq("-I$_" ) } @includes)
+# Yosys cannot take an include folder with spaces in its path, so it gets a link instead.
+my $links = @includes ? tempdir('rtlpower-include-XXXXXX', TMPDIR => 1, CLEANUP => 1) : '';
+for my $i (0 .. $#includes) {
+    symlink(abs_path($includes[$i]), "$links/$i") or fail("cannot link to '$includes[$i]': $!");
+}
+my @read = map { qq(read_verilog -sv ) . join('', map { "-I$links/$_ " } 0 .. $#includes)
                  . join('', map { "-D$_ " } @defines) . qq("$_") } @ARGV;
 my %place;                              # where each module is written
 my %inside = modules();
@@ -177,7 +182,7 @@ sub estimate_each {
 sub unreadable {
     my @testbenches = grep { slurp($_) =~ /\$(?:finish|dumpvars)\b/ } @ARGV;
     fail("Yosys could not read the design (see the message above)"
-         . (@testbenches ? ". This looks like a testbench, so give it with --testbench instead: @testbenches" : ''));
+         . (@testbenches ? ". If this is a testbench, give it with --testbench instead: @testbenches" : ''));
 }
 
 sub slurp { open my $f, '<', $_[0] or fail("cannot read '$_[0]': $!"); local $/; return <$f> }

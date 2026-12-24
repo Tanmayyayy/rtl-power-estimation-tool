@@ -20,6 +20,8 @@ from .classify import REGISTER, Unsupported, classify
 
 TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "sky130_hd_tt_025C_1v80.json")
 CLOCK = "Register clocking"
+# Every bit of these works alone, so a wider one is simply more of the same.
+BITWISE = ("and", "or", "xor", "not", "mux")
 
 
 class ModelError(Exception):
@@ -166,7 +168,7 @@ def estimate(cells, vdd, frequency, alpha=None, table=None, activity=None):
                 parts.append(Part(CLOCK, b.operator, cell.type, cell.source, clock))
                 parts.append(Part("Register data", b.operator, cell.type, cell.source, data))
             else:
-                if b.size > table.max_size(b.operator):
+                if b.size > table.max_size(b.operator) and b.operator not in BITWISE:
                     beyond.add(f"{b.operator} ({b.size:.0f}, measured up to {table.max_size(b.operator)})")
                 e = b.copies * table.cell(b.operator, b.size, a)
                 parts.append(Part(b.category, b.operator, cell.type, cell.source, e))
