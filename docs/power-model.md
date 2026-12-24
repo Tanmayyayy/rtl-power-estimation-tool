@@ -54,13 +54,15 @@ both leaves only the cell's internal energy.
 | Arithmetic | `$add`, `$sub`, `$neg` |
 | Multiplication | `$mul` |
 | Comparison | `$lt`, `$le`, `$gt`, `$ge`, `$eq`, `$ne`, `$eqx`, `$nex` |
-| Selection | `$mux`, `$pmux`, `$shiftx` |
+| Selection | `$mux`, `$pmux`, `$shiftx`, and tables with fixed contents (`$mem_v2`) |
 | Shift | `$shl`, `$shr`, `$sshl`, `$sshr` (a constant shift is only wiring) |
 | Logic | `$and`, `$or`, `$xor`, `$xnor`, `$not`, `$reduce_*`, `$logic_*` |
 
-Memories are turned into registers and selectors. An operand that is constant has
-its own measurement, because adding 1 is much cheaper than a full adder. Anything
-else, such as `$div` or a latch, is listed as unsupported and the report is marked
+Memories are turned into registers and selectors. A table with fixed contents, such as
+the S-box of an encryption core, is kept whole and has its own measurement, made with
+random contents. A table with a regular pattern would need less. An operand that is
+constant has its own measurement, because adding 1 is much cheaper than a full adder.
+Anything else, such as `$div` or a latch, is listed as unsupported and the report is marked
 INCOMPLETE.
 
 Two cases are derived, not measured:
@@ -86,11 +88,11 @@ energy model and not a guessed activity. "Testbench" runs the same testbench its
 | fifo | 0.2 | 0.07 | 420.8 | 386.2 | -8% | 420.4 | 0% |
 | multiplier | 0.5 | 0.49 | 525.3 | 519.7 | -1% | 522.7 | 0% |
 | multiplier | 0.2 | 0.26 | 397.7 | 426.1 | +7% | 391.7 | -2% |
-| two_counters | none | 0.15 | 144.0 | 152.9 | +6% | 155.5 | +8% |
+| two_counters | none | 0.15 | 143.9 | 152.8 | +6% | 155.4 | +8% |
 | mac | 0.5 | 0.45 | 755.9 | 760.0 | +1% | 766.9 | +1% |
 | mac | 0.2 | 0.30 | 623.5 | 653.8 | +5% | 629.3 | +1% |
-| dsp | 0.5 | 0.19 | 1686.2 | 1901.9 | +13% | 1813.8 | +8% |
-| dsp | 0.2 | 0.11 | 1409.4 | 1550.0 | +10% | 1526.1 | +8% |
+| dsp | 0.5 | 0.26 | 1882.9 | 2171.2 | +15% | 2148.1 | +14% |
+| dsp | 0.2 | 0.17 | 1621.4 | 1791.3 | +10% | 1860.9 | +15% |
 
 - The testbench is closer in most cases, because activity really does differ from
   cell to cell.
@@ -103,6 +105,53 @@ energy model and not a guessed activity. "Testbench" runs the same testbench its
 - The last three designs are built from other modules (`dsp` has three levels). Their
   errors are in the same range as those of the single modules.
 - Eight small designs do not prove an accuracy figure.
+
+## Cost compared with synthesis
+
+From `calibration/benchmark.py`, on the project VM (6 cores of an i5-1240P). The estimate
+uses one activity number. The reference is Yosys synthesis to SKY130 plus a power report
+from OpenSTA, also with one activity number. Neither simulates anything while it is
+timed. `dsp_xN` is a chain of N copies of `dsp`. PicoRV32 (a RISC-V processor, ISC
+licence) and secworks AES (BSD licence) are real open-source designs. The script
+downloads them, and they are not part of this repository.
+
+| Design | SKY130 cells | Estimate | Synthesis + OpenSTA | Times faster | Memory, estimate | Memory, reference |
+| --- | --- | --- | --- | --- | --- | --- |
+| counter | 29 | 0.1 s | 0.3 + 0.3 s | 5.1 | 13 MB | 28 MB |
+| fifo | 207 | 0.1 s | 0.5 + 0.3 s | 5.3 | 14 MB | 29 MB |
+| dsp | 1,469 | 0.2 s | 1.3 + 0.3 s | 7.1 | 14 MB | 32 MB |
+| dsp_x4 | 5,824 | 0.3 s | 3.8 + 0.5 s | 13.3 | 19 MB | 66 MB |
+| picorv32 | 6,444 | 1.6 s | 7.5 + 0.6 s | 5.2 | 33 MB | 64 MB |
+| aes | 15,500 | 5.1 s | 54.9 + 1.2 s | 11.0 | 95 MB | 1837 MB |
+| dsp_x16 | 23,294 | 0.8 s | 15.7 + 1.4 s | 20.3 | 39 MB | 243 MB |
+| dsp_x64 | 92,926 | 3.3 s | 67.9 + 5.9 s | 22.5 | 116 MB | 893 MB |
+
+The power of the same designs at 100 MHz, compared as in the section above:
+
+| Design | Average activity | OpenSTA (uW) | One number (uW) | Difference | Testbench (uW) | Difference |
+| --- | --- | --- | --- | --- | --- | --- |
+| counter | 0.198 | 55 | 55 | 0% | 59 | +7% |
+| fifo | 0.110 | 453 | 419 | -8% | 468 | +3% |
+| dsp | 0.256 | 1881 | 2172 | +16% | 2146 | +14% |
+| dsp_x4 | 0.204 | 7071 | 7843 | +11% | 8146 | +15% |
+| picorv32 | 0.020 | 8413 | 8812 | +5% | 9411 | +12% |
+| aes | 0.009 | 17847 | 14410 | -19% | 17749 | -1% |
+| dsp_x16 | 0.192 | 27497 | 30566 | +11% | 32397 | +18% |
+| dsp_x64 | 0.182 | 108524 | 119515 | +10% | 127086 | +17% |
+
+- The estimate was 5 to 22 times faster and used less memory on every design. How much
+  faster depends on the kind of design as well as its size: PicoRV32 gained least.
+- Most of the estimate's time is Yosys reading and simplifying the RTL. In AES, much of
+  it is spent turning `case` and `if` statements into selectors. The power calculation
+  itself took under 0.2 s for both real designs.
+- For the smallest designs the difference is under a second, so it does not matter.
+- `dsp_xN` repeats one block, which suits the estimate. The two real designs are the
+  better guide.
+- "One number" was given the average activity from a simulation. A guessed activity can
+  be much further off. AES shows a limit of one number: its activity is very uneven, and
+  the testbench removes most of the error.
+- With a testbench, the estimate also needs a simulation, which these times leave out.
+- The PicoRV32 test runs a short loop, not a real program.
 
 ## Leakage
 
@@ -148,6 +197,8 @@ voltage.
 
 - The energies were measured with random, unrelated data. Real data can differ, even
   when a testbench supplies the activity.
+- In a testbench, registers that never get a known value count as idle. The report warns
+  when more than 5% of them are still unknown at the end.
 - VDD scaling is a formula. Temperature and process are fixed at 25 C and typical.
 - **Short-circuit energy is included**, because the library combines it with internal
   energy. A separate figure would need another source of data.

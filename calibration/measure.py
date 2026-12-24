@@ -176,6 +176,7 @@ def simulate(d, tag, inputs, output_width, vectors, clock=None):
         lines += [f"{p} = {inputs[p]}'h{x:x};" for p, x in v.items() if last.get(p) != x]
         last.update(v)
         lines.append(f"#{PERIOD_NS};")
+    lines.append('if (^y === 1\'bx) $fatal(1, "the outputs are still unknown: reset is too short");')
     lines.append("$finish; end endmodule")
     with open(f"{d}/{tag}_tb.v", "w") as f:
         f.write("\n".join(lines))

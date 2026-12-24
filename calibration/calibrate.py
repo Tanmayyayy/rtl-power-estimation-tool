@@ -20,6 +20,7 @@ TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "engine",
 ALPHAS = [0.05, 0.1, 0.25, 0.5, 0.75]
 WIDTHS = [1, 2, 4, 8, 16, 32, 64]
 CYCLES = 2000
+PER_BIT = ("pmux", "lookup")       # measured with 8 output bits, stored for one
 
 # Operators whose size is one operand width: Verilog expression, output width.
 SAME = "w"
@@ -75,6 +76,14 @@ def jobs():
     for w in WIDTHS[1:]:
         ins = {"a": w, "s": w.bit_length() - 1}
         yield "bit_select", w, 0, simple("a[s]", ins, 1), ins, 1, None, None
+    # Lookup table with fixed, random contents, per output bit; size = number of entries.
+    for n in [4, 8, 16, 32, 64, 128, 256, 512, 1024]:
+        rnd = random.Random(n)
+        for i in range(3):
+            ins = {"a": n.bit_length() - 1}
+            k = f"{8 * n}'h{rnd.getrandbits(8 * n):x}"
+            yield "lookup", n, i, (f"module top({ports(ins)}, output [7:0] y); localparam [{8 * n - 1}:0] T = {k}; "
+                                   "assign y = T[{a, 3'b0} +: 8]; endmodule"), ins, 8, None, None
     # One-hot selector (Yosys $pmux), per output bit; size = number of choices.
     for n in [2, 4, 8, 16, 32]:
         ins = {"d": 8 * n, "s": n}
@@ -144,20 +153,20 @@ def main(only, leakage_only):
             table["registers"][op] = {"clock_fj_per_bit": round(idle / 8, 3),
                                       "data_fj_per_bit": [round((e - idle) / 8, 3) for e in active]}
         else:
-            per = 8 if op == "pmux" else 1
+            per = 8 if op in PER_BIT else 1
             table["operators"][op] = {str(s): [round(e / per, 3) for e in v] for s, v in sorted(sizes.items())}
-    leak = table.setdefault("leakage", {"units": "nW at 1.8 V; pmux is per output bit, registers are per bit",
+    leak = table.setdefault("leakage", {"units": "nW at 1.8 V; pmux and lookup are per output bit, registers are per bit",
                                         "temperatures": list(m.LEAKAGE_CORNERS), "operators": {}, "registers": {}})
     for op, sizes in average([r[1] for r in results]).items():
         if op in ("dff", "adff"):
             leak["registers"][op] = [round(v / 8, 6) for v in sizes[8]]
         else:
-            per = 8 if op == "pmux" else 1
+            per = 8 if op in PER_BIT else 1
             leak["operators"][op] = {str(s): [round(x / per, 6) for x in v] for s, v in sorted(sizes.items())}
     if not leakage_only:
         table["source"] = {
             "library": f"{m.LIBRARY}__{m.CORNER}", "vdd": m.VDD, "alphas": ALPHAS, "cycles": CYCLES,
-            "units": "fJ per clock cycle; pmux is per output bit",
+            "units": "fJ per clock cycle; pmux and lookup are per output bit",
             "tools": "Yosys 0.30+48, Icarus Verilog 11.0, OpenSTA 2.4.0",
             "script": "calibration/calibrate.py", "date": datetime.date.today().isoformat()}
     os.makedirs(os.path.dirname(TABLE), exist_ok=True)

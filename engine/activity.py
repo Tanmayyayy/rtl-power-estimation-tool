@@ -16,7 +16,7 @@ def _plain(name):
 
 
 def read_vcd(path):
-    """Return ({signal: (toggles per bit, rising edges per bit)}, duration in ns)."""
+    """Return ({signal: (toggles, rising edges, last value) per bit}, duration in ns)."""
     names, width, value, toggles, rises = {}, {}, {}, {}, {}
     depth, scale, first, now, header = 0, None, None, 0, ""
     with open(path) as f:
@@ -55,7 +55,7 @@ def read_vcd(path):
                 value[key] = bits
     if not depth or scale is None:
         raise NetlistError("the testbench never simulated the top module")
-    signals = {n: (toggles[k], rises[k]) for k, refs in names.items() for n in refs}
+    signals = {n: (toggles[k], rises[k], value.get(k, "x" * width[k])) for k, refs in names.items() for n in refs}
     return signals, (now - (first or 0)) * scale
 
 
@@ -66,17 +66,29 @@ class Activity:
         signals, duration = read_vcd(vcd_path)
         with open(netlist_path) as f:
             nets = json.load(f)["modules"][top]["netnames"]
-        self.toggles, self.rises = {}, {}
+        self.toggles, self.rises, unknown = {}, {}, set()
         for name, net in nets.items():
             if name in signals:
-                for bit, t, r in zip(net["bits"], *signals[name]):
+                for bit, t, r, last in zip(net["bits"], *signals[name]):
                     self.toggles[bit], self.rises[bit] = t, r
+                    if last not in "01":
+                        unknown.add(bit)
 
         # A net without data must not be mistaken for a net that never changes.
-        missing = {b for c in cells for bits in c.pins.values() for b in bits
-                   if not is_constant(b)} - self.toggles.keys()
+        used = {b for c in cells for bits in c.pins.values() for b in bits if not is_constant(b)}
+        missing = used - self.toggles.keys()
         if missing:
             raise NetlistError(f"{len(missing)} nets are missing from the simulation waveform")
+
+        # Only registers are checked: Yosys gives logic an unknown output on purpose
+        # when nothing uses it.
+        self.warnings = []
+        registers = {b for c in cells for b in c.pins.get("Q", [])}
+        share = len(unknown & registers) / max(len(registers), 1)
+        if share > 0.05:
+            self.warnings.append(f"{100 * share:.0f}% of the register bits were still unknown (x) when the simulation "
+                                 "ended. They count as idle, so the estimate may be too low. If they should have a "
+                                 "value, reset the design for longer.")
 
         clocks = Counter()
         for c in cells:

@@ -160,6 +160,8 @@ def _shift(cell):
         return []           # shifting by a constant is only wiring
     if cell.type == "$shiftx":
         width = len(cell.pins["Y"])
+        if not live(cell.pins["A"]):        # fixed contents
+            return _lookup(amount, len(cell.pins["A"]) // width, width, _value(cell.pins["A"]))
         return _block(SELECT, "bit_select", live(cell.pins["A"]) / width, width)
     width = max(live(cell.pins["A"]), 1)
     op = {"$shl": "shl", "$sshl": "shl", "$shr": "shr"}.get(cell.type, "sshr")
@@ -170,6 +172,25 @@ def _shift(cell):
     # The table is measured with log2(width) shift stages.
     stages = min(1.0, amount / math.ceil(math.log2(width)))
     return _block(SHIFT, op, width, stages)
+
+
+def _lookup(address_bits, entries, width, contents):
+    """A table with fixed contents; size = number of entries that can be reached."""
+    return _block(SELECT, "lookup", min(2 ** address_bits, entries), width) if contents else []
+
+
+def _memory(cell):
+    """rtlpower keeps only memories that are never written. The others become registers."""
+    p = cell.params
+    if p["WR_PORTS"] or _value(cell.pins["RD_CLK"]) or p["RD_CLK_ENABLE"]:
+        return Unsupported("memory with a write port or a clocked read")
+    n = len(cell.pins["RD_ADDR"]) // p["RD_PORTS"]
+    out = []
+    for i in range(p["RD_PORTS"]):
+        address = live(cell.pins["RD_ADDR"][i * n:(i + 1) * n])
+        if address:
+            out += _lookup(address, p["SIZE"], p["WIDTH"], p["INIT"])
+    return out
 
 
 def _register(cell):
@@ -190,6 +211,7 @@ HANDLERS = {
     "$logic_and": _logic, "$logic_or": _logic,
     "$mux": _mux, "$pmux": _pmux,
     "$shl": _shift, "$shr": _shift, "$sshl": _shift, "$sshr": _shift, "$shiftx": _shift,
+    "$mem_v2": _memory,
     "$dff": _register, "$adff": _register,
 }
 

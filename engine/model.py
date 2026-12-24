@@ -126,7 +126,7 @@ NOT_DATA = ("CLK", "ARST")
 
 def input_bits(cell):
     """The data and select bits that drive a cell."""
-    outputs = ("Y", "Q")
+    outputs = ("Y", "Q", "RD_DATA")
     return [b for port, bits in cell.pins.items() if port not in outputs + NOT_DATA for b in bits]
 
 

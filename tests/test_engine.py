@@ -65,6 +65,14 @@ class Classification(unittest.TestCase):
         self.assertEqual(blocks(cell("$shl", A=8, B="110", Y=8)), [])
         self.assertEqual(blocks(cell("$shl", A=8, B=3, Y=8)), [("shl", 8, 1)])
 
+    def test_lookup_tables(self):
+        self.assertEqual(blocks(cell("$shiftx", A="0110" * 32, B=5, Y=8)), [("lookup", 16, 8)])
+        self.assertEqual(blocks(cell("$shiftx", A="0" * 128, B=4, Y=8)), [])
+        rom = {"WR_PORTS": 0, "RD_CLK_ENABLE": 0, "RD_PORTS": 2, "SIZE": 16, "WIDTH": 8, "INIT": 7}
+        pins = {"RD_ADDR": 8, "RD_DATA": 16, "RD_CLK": "xx"}
+        self.assertEqual(blocks(cell("$mem_v2", rom, **pins)), [("lookup", 16, 8)] * 2)
+        self.assertIsInstance(classify(cell("$mem_v2", {**rom, "WR_PORTS": 1}, **pins)), Unsupported)
+
     def test_unknown_cells_are_reported(self):
         self.assertIsInstance(classify(cell("$div", A=8, B=8, Y=8)), Unsupported)
         self.assertIsInstance(classify(cell("vendor_ram", A=8)), Unsupported)
@@ -241,6 +249,29 @@ class CommandLine(unittest.TestCase):
         r, _ = self.designs("counter", "counter_tb")
         self.assertIn("looks like a testbench", r.stderr)
 
+    def test_lookup_table_styles_cost_the_same(self):
+        values = [(i * 37 + 11) ^ (i * i) & 255 for i in range(16)]
+        case = " ".join(f"{i}: y = {v % 256};" for i, v in enumerate(values))
+        packed = sum((v % 256) << (8 * i) for i, v in enumerate(values))
+        results = []
+        for body in (f"output reg [7:0] y); always @* case (a) {case} endcase endmodule",
+                     f"output [7:0] y); localparam [127:0] T = 128'h{packed:x}; assign y = T[{{a, 3'b0}} +: 8]; endmodule"):
+            r, result = self.estimate("module t(input [3:0] a, " + body, "t")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            results.append(result["dynamic_power_w"])
+        self.assertGreater(results[0], 0)
+        self.assertAlmostEqual(results[0] / results[1], 1)
+
+        with tempfile.TemporaryDirectory() as d:        # the table also works in a simulation
+            path = os.path.join(d, "tb.v")
+            with open(path, "w") as f:
+                f.write("module tb; reg [3:0] a = 0; wire [7:0] y; t u(a, y); initial begin "
+                        "repeat (100) #10 a = a + 1; $finish; end endmodule")
+            r, result = self.estimate(f"module t(input [3:0] a, output reg [7:0] y); always @* case (a) {case} "
+                                      "endcase endmodule", "t", "--testbench", path, "--cycle", "10")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertGreater(result["dynamic_power_w"], 0)
+
     def test_unsupported_cell_sets_exit_status(self):
         r, result = self.estimate("module t(input [7:0] a, b, output [7:0] y); assign y = a / b; endmodule", "t")
         self.assertEqual(r.returncode, 3)
@@ -265,6 +296,11 @@ class CommandLine(unittest.TestCase):
             self.assertAlmostEqual(result["inputs"]["activity"], expected, delta=0.011)
             self.assertEqual(result["inputs"]["simulated_cycles"], 100)
         self.assertFalse(os.path.exists("mine.vcd"))
+
+    def test_unknown_signals_are_reported(self):
+        self.assertEqual(self.simulate("d = ~d;")[1]["warnings"], [])
+        r, result = self.simulate("d = 1'bx;")
+        self.assertIn("still unknown", " ".join(result["warnings"]))
 
     def test_testbench_matches_given_activity(self):
         r, measured = self.simulate("if ($time % 20 == 0) d = ~d;")

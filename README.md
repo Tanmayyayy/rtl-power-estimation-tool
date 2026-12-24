@@ -34,6 +34,10 @@ designs, each one gets its own estimate, and they are never added together:
 Add `--out DIR` to save the report as text and JSON. `./rtlpower --help` lists
 every option.
 
+On two real open-source designs, a processor and an AES core, the estimate took 1.6 s and
+5.1 s. Full synthesis plus OpenSTA took 8 s and 56 s. `docs/power-model.md` has the
+details and the power differences.
+
 Check that everything works:
 
     python3 -m unittest discover tests
@@ -43,7 +47,8 @@ Check that everything works:
 - `rtlpower` - the command: checks the inputs and runs Yosys, then the engine (Perl)
 - `rtlpower-gui` - the window: runs `rtlpower` and shows its report (Tcl/Tk)
 - `engine/` - reads the netlist, classifies cells, calculates power, writes the report (Python)
-- `calibration/` - measures the SKY130 energies and compares estimates with OpenSTA
+- `calibration/` - measures the SKY130 energies and compares power, run time and
+  memory with Yosys synthesis and OpenSTA
 - `designs/` - test designs and example testbenches (`*_tb.v`). `two_counters`, `mac` and
   `dsp` are built from the other modules; the top of each file says which it needs
 - `docs/power-model.md` - the method, its results and its limits

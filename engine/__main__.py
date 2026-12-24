@@ -27,7 +27,7 @@ def main():
         cells = netlist.load(a.netlist, a.top)
         measured = activity.Activity(a.netlist, a.vcd, a.top, cells, a.cycle) if a.vcd else None
         e = model.estimate(cells, a.vdd, a.freq * 1e6, a.activity, activity=measured)
-        e.warnings.extend(a.note)
+        e.warnings.extend((measured.warnings if measured else []) + a.note)
         out = report.text(e, a.top, a.source)
         if a.out:
             with open(os.path.join(a.out, "report.txt"), "w") as f:

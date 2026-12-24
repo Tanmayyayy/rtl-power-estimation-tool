@@ -54,8 +54,9 @@ def compare(work, caps, name, rate):
             source += f.read()
     d = m.synthesise(work, f"{name}_{rate}", source + wrapper, caps)
     vectors = m.toggling(random_in, rate, CYCLES)
+    # Unknown values must leave every pipeline stage before the reset ends.
     for i, v in enumerate(vectors):
-        v.update({h: values[i >= 2] for h, values in held.items()})
+        v.update({h: values[i >= 8] for h, values in held.items()})
     clock = "clk" if clocked else None
     m.simulate(d, "ref", inputs, sum(outputs.values()), vectors, clock)
     ref = m.energy(d, "ref", CYCLES, caps, clock)

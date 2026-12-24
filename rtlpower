@@ -85,10 +85,11 @@ if (defined $top) {
 }
 
 # Every design goes through the same steps, because the steps decide which generic
-# cells appear. Registers stay as $dff or $adff, and memories become registers.
+# cells appear. Registers stay as $dff or $adff, and memories become registers, except
+# for tables with fixed contents, which stay whole.
 # opt_share merges adders whose results are never needed at the same time.
 my @steps = (@read, "hierarchy -check -top $top", 'proc', 'flatten', 'opt_expr', 'opt_clean',
-             'memory_collect', 'memory_map', 'opt_expr', 'opt_merge', 'opt_share', 'wreduce', 'opt_clean', 'check',
+             'memory_collect', 'memory_map t:$mem_v2 r:WR_PORTS=0 %d', 'opt_expr', 'opt_merge', 'opt_share', 'wreduce', 'opt_clean', 'check',
              'rename -enumerate',       # plain names that Icarus can read back
              qq(write_json "$work/netlist.json"));
 push @steps, qq(write_verilog -noattr -norename "$work/netlist.v") if @testbench;
@@ -117,7 +118,7 @@ exit($status >> 8);
 sub modules {
     my $list = "$work/modules.json";
     unlink $list;
-    spew("$work/modules.ys", join("\n", @read, 'proc', qq(write_json "$list"), ''));
+    spew("$work/modules.ys", join("\n", @read, 'delete */p:*', qq(write_json "$list"), ''));
     open my $keep, '>&', \*STDERR;
     open STDERR, '>', "$work/modules.log" or fail("cannot write to '$work'");
     my $status = system('yosys', '-q', '-s', "$work/modules.ys");
