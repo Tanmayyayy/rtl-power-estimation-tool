@@ -171,6 +171,47 @@ class CommandLine(unittest.TestCase):
         self.assertFalse(result["complete"])
         self.assertIn("$div", r.stdout)
 
+    TOGGLE = ("module t(input clk, input d, output reg q); always @(posedge clk) q <= d; endmodule",
+              "module tb; reg clk = 0, d = 0; wire q; t u(clk, d, q); initial begin $dumpfile(\"mine.vcd\");"
+              " $dumpvars(0, tb); repeat (100) begin #5 clk = 1; #5 clk = 0; %s end $finish; end endmodule")
+
+    def simulate(self, change, *args):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tb.v")
+            with open(path, "w") as f:
+                f.write(self.TOGGLE[1] % change)
+            return self.estimate(self.TOGGLE[0], "t", "--testbench", path, *args)
+
+    def test_testbench_activity(self):
+        for change, expected in (("d = ~d;", 1), ("", 0), ("if ($time % 40 == 0) d = ~d;", 0.25)):
+            r, result = self.simulate(change)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertAlmostEqual(result["inputs"]["activity"], expected, delta=0.011)
+            self.assertEqual(result["inputs"]["simulated_cycles"], 100)
+        self.assertFalse(os.path.exists("mine.vcd"))
+
+    def test_testbench_matches_given_activity(self):
+        r, measured = self.simulate("if ($time % 20 == 0) d = ~d;")
+        _, given = self.estimate(self.TOGGLE[0], "t", "--activity", str(measured["inputs"]["activity"]))
+        self.assertAlmostEqual(measured["dynamic_power_w"] / given["dynamic_power_w"], 1, places=3)
+
+    def test_testbench_errors(self):
+        alu, tb = (os.path.join(ROOT, "designs", f) for f in ("alu.v", "counter_tb.v"))
+        counter = os.path.join(ROOT, "designs", "counter.v")
+        r = self.run_tool("--top", "alu", "--freq", "1", "--testbench", tb, alu)
+        self.assertEqual(r.returncode, 1)
+        r = self.run_tool("--top", "counter", "--freq", "1", "--testbench", tb, "--activity", "0.1", counter)
+        self.assertIn("not both", r.stderr)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "tb.v")
+            with open(path, "w") as f:
+                f.write("module tb; reg [7:0] a = 0; wire [7:0] y; alu u(a, a, 3'd0, y, ); "
+                        "initial begin repeat (50) #10 a = a + 1; $finish; end endmodule")
+            r = self.run_tool("--top", "alu", "--freq", "1", "--testbench", path, alu)
+            self.assertIn("--cycle", r.stderr)
+            r = self.run_tool("--top", "alu", "--freq", "1", "--testbench", path, "--cycle", "10", alu)
+            self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_errors_are_readable(self):
         good = os.path.join(ROOT, "designs", "counter.v")
         for args in (["--freq", "100", good], ["--top", "counter", good],

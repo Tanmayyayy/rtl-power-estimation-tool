@@ -2,14 +2,19 @@
 from .model import CLOCK
 
 ASSUMPTIONS = [
-    "Every cell input has the same activity, with random and unrelated data.",
     "Energies were measured on small SKY130 blocks (typical process, 25 C), then scaled by VDD squared.",
     "Internal energy includes short-circuit energy, because the SKY130 library combines them.",
 ]
+GIVEN = "Every cell input has the same activity, with random and unrelated data."
+SIMULATED = "Each cell uses the average activity of its own inputs, counted in your simulation."
 EXCLUDED = [
     "Leakage", "Wires and clock tree buffers (they exist only after layout)",
     "Glitches (extra switching while signals settle)",
 ]
+
+
+def assumptions(e):
+    return [SIMULATED if e.cycles else GIVEN] + ASSUMPTIONS
 
 
 def watts(value):
@@ -34,7 +39,8 @@ def text(e, top, files):
               f"  Files      {', '.join(files)}",
               f"  VDD        {e.vdd:g} V",
               f"  Frequency  {e.frequency / 1e6:g} MHz",
-              f"  Activity   {e.alpha:g} (chance that an input bit changes in a cycle)", "",
+              f"  Activity   {e.alpha:.3g} " + (f"on average, from {e.cycles:.0f} simulated cycles" if e.cycles
+                                              else "(chance that an input bit changes in a cycle)"), "",
               "Breakdown"]
     for name, w in e.by_category():
         share = 100 * w / total if total else 0
@@ -46,7 +52,7 @@ def text(e, top, files):
         lines += [f"  {t:<20}{n:>6}  {why}" for t, (n, why) in sorted(e.unsupported.items())]
     if e.warnings:
         lines += ["", "Warnings"] + [f"  - {w}" for w in e.warnings]
-    lines += ["", "Assumptions"] + [f"  - {a}" for a in ASSUMPTIONS]
+    lines += ["", "Assumptions"] + [f"  - {a}" for a in assumptions(e)]
     lines += ["", "Not included"] + [f"  - {x}" for x in EXCLUDED]
     s = e.source
     lines += ["", f"Energy data: {s['library']}, measured {s['date']} with {s['tools']}.",
@@ -57,11 +63,12 @@ def text(e, top, files):
 def as_dict(e, top, files):
     return {
         "top": top, "files": files, "complete": not e.unsupported,
-        "inputs": {"vdd_v": e.vdd, "frequency_hz": e.frequency, "activity": e.alpha},
+        "inputs": {"vdd_v": e.vdd, "frequency_hz": e.frequency, "activity": e.alpha,
+                   "simulated_cycles": e.cycles},
         "dynamic_power_w": e.watts(),
         "breakdown_w": dict(e.by_category()),
         "generic_cells": dict(sorted(e.counts.items())), "register_bits": e.register_bits,
         "unsupported_cells": {t: {"count": n, "reason": r} for t, (n, r) in e.unsupported.items()},
-        "warnings": e.warnings, "assumptions": ASSUMPTIONS, "excluded": EXCLUDED,
+        "warnings": e.warnings, "assumptions": assumptions(e), "excluded": EXCLUDED,
         "energy_data": e.source,
     }

@@ -2,8 +2,11 @@
 """Compare the estimator with OpenSTA on whole designs that were not calibrated.
 
 The reference maps each design to SKY130, simulates it, and reads its power from
-OpenSTA. The estimator then gets the average activity seen in that simulation:
-the toggle rate of the primary inputs (without the clock) and the flip-flop outputs.
+OpenSTA. The estimator runs twice on the same design:
+
+- "One number" gets the average activity seen in that simulation: the toggle rate
+  of the primary inputs (without the clock) and the flip-flop outputs.
+- "Testbench" runs the same testbench itself and measures every net.
 """
 import json
 import os
@@ -49,27 +52,35 @@ def compare(work, caps, name, rate):
     bits = [n for p, t in ref["toggles"].items() if p in inputs for n in t]
     bits += [n for (_, pin), n in ref["pin_toggles"].items() if clocked and pin == "Q"]
     alpha = sum(bits) / len(bits) / CYCLES
-    out = f"{d}/estimate"
-    r = subprocess.run([os.path.join(ROOT, "rtlpower"), "--top", name, "--freq", "100",
-                        "--activity", f"{alpha:.4f}", "--out", out, path], capture_output=True, text=True)
-    if r.returncode:
-        sys.exit(f"rtlpower failed on {name}: {r.stdout}{r.stderr}")
-    with open(f"{out}/report.json") as f:
-        estimate = json.load(f)["dynamic_power_w"] * 1e6
+    with open(f"{d}/ref_tb.v") as f:
+        testbench = f.read() + "\n" + wrapper
+    with open(f"{d}/estimate_tb.v", "w") as f:
+        f.write(testbench)
+    simulated = ["--testbench", f"{d}/estimate_tb.v"] + ([] if clocked else ["--cycle", str(m.PERIOD_NS)])
+    estimates = []
+    for how in (["--activity", f"{alpha:.4f}"], simulated):
+        out = f"{d}/estimate"
+        r = subprocess.run([os.path.join(ROOT, "rtlpower"), "--top", name, "--freq", "100",
+                            *how, "--out", out, path], capture_output=True, text=True)
+        if r.returncode:
+            sys.exit(f"rtlpower failed on {name}: {r.stdout}{r.stderr}")
+        with open(f"{out}/report.json") as f:
+            estimates.append(json.load(f)["dynamic_power_w"] * 1e6)
     reference = ref["total"] * 0.1      # fJ per cycle at 100 MHz -> uW
-    return name, rate if random_in else None, alpha, estimate, reference
+    return name, rate if random_in else None, alpha, estimates, reference
 
 
 def main():
     with tempfile.TemporaryDirectory(prefix="rtlpower-cmp-") as work:
         caps = m.prepare(work)
-        print("| Design | Input toggle rate | Average activity | Estimate (uW) | OpenSTA (uW) | Difference |")
-        print("| --- | --- | --- | --- | --- | --- |")
+        print("| Design | Input toggle rate | Average activity | OpenSTA (uW) "
+              "| One number (uW) | Difference | Testbench (uW) | Difference |")
+        print("| --- | --- | --- | --- | --- | --- | --- | --- |")
         for name in DESIGNS:
             for rate in ((0.5, 0.2) if DESIGNS[name][0] else (0.5,)):
                 n, r, a, est, ref = compare(work, caps, name, rate)
-                print(f"| {n} | {'none' if r is None else r} | {a:.2f} | {est:.1f} | {ref:.1f} "
-                      f"| {100 * (est / ref - 1):+.0f}% |", flush=True)
+                print(f"| {n} | {'none' if r is None else r} | {a:.2f} | {ref:.1f} "
+                      + "".join(f"| {x:.1f} | {round(100 * (x / ref - 1)):+d}% ".replace(" +0%", " 0%") for x in est) + "|", flush=True)
 
 
 if __name__ == "__main__":

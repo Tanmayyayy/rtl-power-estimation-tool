@@ -43,7 +43,8 @@ class Estimate:
     register_bits: int
     vdd: float
     frequency: float    # Hz
-    alpha: float
+    alpha: float        # the given activity, or the average one from the simulation
+    cycles: float       # simulated clock cycles, or None if the activity was given
     source: dict        # where the energy table came from
     warnings: list = field(default_factory=list)
 
@@ -73,7 +74,8 @@ class EnergyTable:
         return self.alphas[-1]
 
     def _at_alpha(self, energies, alpha):
-        i = max(1, bisect_left(self.alphas, alpha))
+        # A single signal can change in every cycle, so go past the last point if needed.
+        i = min(max(1, bisect_left(self.alphas, alpha)), len(self.alphas) - 1)
         a0, a1 = self.alphas[i - 1], self.alphas[i]
         return energies[i - 1] + (energies[i] - energies[i - 1]) * (alpha - a0) / (a1 - a0)
 
@@ -98,10 +100,25 @@ class EnergyTable:
         return bits * r["clock_fj_per_bit"], bits * self._at_alpha([0.0] + r["data_fj_per_bit"], alpha)
 
 
-def estimate(cells, vdd, frequency, alpha, table=None):
-    """Estimate the dynamic power of a list of generic cells."""
+NOT_DATA = ("CLK", "ARST")
+
+
+def input_bits(cell):
+    """The data and select bits that drive a cell."""
+    outputs = ("Y", "Q")
+    return [b for port, bits in cell.pins.items() if port not in outputs + NOT_DATA for b in bits]
+
+
+def estimate(cells, vdd, frequency, alpha=None, table=None, activity=None):
+    """Estimate the dynamic power of a list of generic cells.
+
+    Give either `alpha`, one activity for the whole design, or `activity`, which
+    has a measured value for every net.
+    """
     table = table or EnergyTable()
-    if not 0 <= alpha <= table.max_alpha:
+    if activity:
+        alpha = activity.of({b for c in cells for b in input_bits(c)})
+    elif not 0 <= alpha <= table.max_alpha:
         raise ModelError(f"activity must be between 0 and {table.max_alpha} (random data is 0.5)")
     if frequency <= 0:
         raise ModelError("frequency must be greater than 0")
@@ -115,22 +132,25 @@ def estimate(cells, vdd, frequency, alpha, table=None):
             n, _ = unsupported.get(cell.type, (0, ""))
             unsupported[cell.type] = (n + 1, blocks.reason)
             continue
+        a = activity.of(input_bits(cell)) if activity else alpha
         for b in blocks:
             if b.category == REGISTER:
                 bits += b.size
-                clock, data = table.register(b.operator, b.size, alpha)
+                clock, data = table.register(b.operator, b.size, a)
+                if activity:
+                    clock *= activity.clock_rate(cell.pins["CLK"][0])
                 parts.append(Part(CLOCK, b.operator, cell.type, cell.source, clock))
                 parts.append(Part("Register data", b.operator, cell.type, cell.source, data))
             else:
                 if b.size > table.max_size(b.operator):
                     beyond.add(f"{b.operator} ({b.size:.0f}, measured up to {table.max_size(b.operator)})")
-                e = b.copies * table.cell(b.operator, b.size, alpha)
+                e = b.copies * table.cell(b.operator, b.size, a)
                 parts.append(Part(b.category, b.operator, cell.type, cell.source, e))
 
     result = Estimate(parts, unsupported, Counter(c.type for c in cells), bits, vdd, frequency,
-                      alpha, table.source)
+                      alpha, activity.cycles if activity else None, table.source)
     if beyond:
         result.warnings.append("Extrapolated beyond the measured sizes: " + ", ".join(sorted(beyond)))
-    if not bits:
+    if not bits and not activity:
         result.warnings.append("The design has no registers, so the frequency means input changes per second.")
     return result

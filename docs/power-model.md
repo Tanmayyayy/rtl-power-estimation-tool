@@ -9,6 +9,16 @@
 - **Activity** is the chance that an input bit changes in a clock cycle. Both 0 to 1
   and 1 to 0 count, so random data is 0.5. The clock is not part of it.
 
+## Two ways to give the activity
+
+- **One number** (`--activity`): every cell uses the same value. It needs no
+  simulation, so it is the quick option.
+- **Your testbench** (`--testbench`): the tool simulates the generic netlist with
+  your testbench and counts how often every net changes. Each cell then uses the
+  average activity of its own inputs, and each register uses its own clock. The
+  netlist is simulated instead of the RTL because the nets between generic cells do
+  not exist in the RTL. The whole simulation is counted, including the reset.
+
 ## Where the energies come from
 
 `calibration/calibrate.py` measures them once and writes
@@ -52,32 +62,35 @@ Two cases are derived, not measured:
 
 From `calibration/compare.py`, at 100 MHz and 1.8 V. The reference is the same design
 mapped to SKY130 and simulated. A positive difference means the estimate is higher.
-The estimator is given the average activity from that simulation, so this tests the
-energy model and not a guessed activity.
+"One number" is given the average activity from that simulation, so this tests the
+energy model and not a guessed activity. "Testbench" runs the same testbench itself.
 
-| Design | Input toggle rate | Average activity | Estimate (uW) | OpenSTA (uW) | Difference |
-| --- | --- | --- | --- | --- | --- |
-| counter | none | 0.20 | 55.3 | 55.4 | 0% |
-| alu | 0.5 | 0.50 | 213.0 | 146.8 | +45% |
-| alu | 0.2 | 0.20 | 102.9 | 82.0 | +25% |
-| fsm | 0.5 | 0.30 | 69.1 | 51.7 | +34% |
-| fsm | 0.2 | 0.26 | 64.0 | 50.0 | +28% |
-| fifo | 0.5 | 0.11 | 419.4 | 454.2 | -8% |
-| fifo | 0.2 | 0.07 | 386.2 | 420.8 | -8% |
-| multiplier | 0.5 | 0.49 | 519.7 | 525.3 | -1% |
-| multiplier | 0.2 | 0.26 | 426.1 | 397.7 | +7% |
+| Design | Input toggle rate | Average activity | OpenSTA (uW) | One number (uW) | Difference | Testbench (uW) | Difference |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| counter | none | 0.20 | 55.4 | 55.3 | 0% | 59.3 | +7% |
+| alu | 0.5 | 0.50 | 146.8 | 213.0 | +45% | 183.0 | +25% |
+| alu | 0.2 | 0.20 | 82.0 | 102.9 | +25% | 92.0 | +12% |
+| fsm | 0.5 | 0.30 | 51.7 | 69.1 | +34% | 63.6 | +23% |
+| fsm | 0.2 | 0.26 | 50.0 | 64.0 | +28% | 60.3 | +20% |
+| fifo | 0.5 | 0.11 | 454.2 | 419.4 | -8% | 467.6 | +3% |
+| fifo | 0.2 | 0.07 | 420.8 | 386.2 | -8% | 420.4 | 0% |
+| multiplier | 0.5 | 0.49 | 525.3 | 519.7 | -1% | 522.7 | 0% |
+| multiplier | 0.2 | 0.26 | 397.7 | 426.1 | +7% | 391.7 | -2% |
 
-- The ALU is high because the model charges for each operation separately, while
-  synthesis shares gates between them. The FSM is probably high for a similar reason.
-- Close results can include errors that cancel. With an activity of 0.25, the average
-  of its output bits, the counter estimate is 60 uW, or 9% high.
+- The testbench is closer in most cases, because activity really does differ from
+  cell to cell.
+- The ALU and FSM stay high, probably because the model charges for each operation
+  separately, while synthesis shares gates between them.
+- Close results can include errors that cancel. The counter looks exact with one
+  number, but is 7% high once every cell has its own activity.
 - The reference also leaves out wires, clock buffers and glitches. It is not a
   measurement of a real chip.
 - Five small designs do not prove an accuracy figure.
 
 ## Limits
 
-- One activity value applies to every cell, and data is assumed random.
+- The energies were measured with random, unrelated data. Real data can differ, even
+  when a testbench supplies the activity.
 - VDD scaling is a formula. Temperature and process are fixed at 25 C and typical.
 - **Short-circuit energy is included**, because the library combines it with internal
   energy. A separate figure would need another source of data.

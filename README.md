@@ -12,7 +12,11 @@ leakage and a separate short-circuit figure come later.
     ./rtlpower --top counter --freq 100 --activity 0.25 designs/counter.v
 
 `--activity` is the chance that an input bit changes in a clock cycle (0.5 is random
-data). Add `--out DIR` to save the report as text and JSON. `./rtlpower --help` lists
+data). If you have a testbench, the tool can measure the activity instead:
+
+    ./rtlpower --top counter --freq 100 --testbench designs/counter_tb.v designs/counter.v
+
+Add `--out DIR` to save the report as text and JSON. `./rtlpower --help` lists
 every option.
 
 Check that everything works:
@@ -24,7 +28,7 @@ Check that everything works:
 - `rtlpower` - the command: checks the inputs and runs Yosys, then the engine (Perl)
 - `engine/` - reads the netlist, classifies cells, calculates power, writes the report (Python)
 - `calibration/` - measures the SKY130 energies and compares estimates with OpenSTA
-- `designs/` - test designs
+- `designs/` - test designs and an example testbench
 - `docs/power-model.md` - the method, its results and its limits
 - `docs/tools-guide.md` - what each tool does and how to use it
 - `tools/setup_tools.sh` - installs the pinned Yosys 0.30+48, OpenSTA 2.4.0 and

@@ -3,6 +3,7 @@
 use strict;
 use warnings;
 use Cwd qw(abs_path);
+use File::Basename qw(dirname);
 use File::Path qw(make_path);
 use File::Temp qw(tempdir);
 use FindBin qw($RealBin);
@@ -15,8 +16,13 @@ Usage: rtlpower --top MODULE --freq MHZ [options] FILE.v ...
   --freq MHZ       clock frequency in MHz
   --activity A     chance that an input bit changes in a clock cycle, 0 to 0.75
                    (default 0.5, which is random data)
+  --testbench FILE simulate this testbench and count the real activity instead;
+                   it must create one instance of MODULE and call $finish
+                   (can be repeated; slower than --activity)
+  --cycle NS       time per operation in the testbench, only for a design
+                   with no clock
   --vdd V          supply voltage, 1.28 to 1.95 (default 1.8)
-  --out DIR        also write report.txt, report.json, netlist.json and yosys.log
+  --out DIR        keep report.txt, report.json and the working files here
   -I DIR           folder for `include files (can be repeated)
   -D NAME[=VALUE]  Verilog macro (can be repeated)
 
@@ -25,10 +31,11 @@ END
 
 sub fail { print STDERR "error: $_[0]\n"; exit 1 }
 
-my ($top, $freq, $activity, $vdd, $out, @includes, @defines, $help) = (undef, undef, 0.5, 1.8);
+my ($top, $freq, $activity, $vdd, $out, @includes, @defines, $help) = (undef, undef, undef, 1.8);
+my (@testbench, $cycle);
 Getopt::Long::Configure(qw(no_ignore_case));
 GetOptions('top=s' => \$top, 'freq=s' => \$freq, 'activity=s' => \$activity, 'vdd=s' => \$vdd,
-           'out=s' => \$out, 'I=s' => \@includes, 'D=s' => \@defines, 'help|h' => \$help)
+           'testbench=s' => \@testbench, 'cycle=s' => \$cycle, 'out=s' => \$out, 'I=s' => \@includes, 'D=s' => \@defines, 'help|h' => \$help)
     or do { print STDERR $usage; exit 1 };
 if ($help) { print $usage; exit 0 }
 
@@ -36,10 +43,13 @@ fail("give at least one Verilog file (see --help)") unless @ARGV;
 fail("--top is required (see --help)") unless defined $top;
 fail("--freq is required (see --help)") unless defined $freq;
 fail("'$top' is not a valid module name") unless $top =~ /^[A-Za-z_][A-Za-z0-9_\$]*$/;
-for (['--freq', $freq], ['--activity', $activity], ['--vdd', $vdd]) {
+fail("use either --activity or --testbench, not both") if defined $activity && @testbench;
+fail("--cycle is only used with --testbench") if defined $cycle && !@testbench;
+$activity = 0.5 unless defined $activity;
+for (['--freq', $freq], ['--activity', $activity], ['--vdd', $vdd], ['--cycle', $cycle // 1]) {
     fail("$_->[0] must be a number, not '$_->[1]'") unless $_->[1] =~ /^\d*\.?\d+(?:[eE][-+]?\d+)?$/;
 }
-for my $path (@ARGV, @includes) {
+for my $path (@ARGV, @testbench, @includes) {
     fail("cannot find '$path'") unless -e $path;
     fail("'$path' contains a quote, which Yosys cannot read") if $path =~ /["\n]/;
 }
@@ -61,7 +71,9 @@ my @read = map { qq(read_verilog -sv ) . join('', map { qq("-I$_" ) } @includes)
                  . join('', map { "-D$_ " } @defines) . qq("$_") } @ARGV;
 my @steps = (@read, "hierarchy -check -top $top", 'proc', 'flatten', 'opt_expr', 'opt_clean',
              'memory_collect', 'memory_map', 'opt_expr', 'opt_merge', 'opt_share', 'wreduce', 'opt_clean', 'check',
+             'rename -enumerate',       # plain names that Icarus can read back
              qq(write_json "$work/netlist.json"));
+push @steps, qq(write_verilog -noattr -norename "$work/netlist.v") if @testbench;
 open my $script, '>', "$work/yosys.ys" or fail("cannot write to '$work': $!");
 print $script "$_\n" for @steps;
 close $script;
@@ -71,10 +83,48 @@ my $status = system('yosys', '-q', '-l', "$work/yosys.log", '-s', "$work/yosys.y
 fail("cannot start yosys; run tools/setup_tools.sh first") if $status == -1;
 fail("Yosys could not read the design (see the message above)") if $status || !-e "$work/netlist.json";
 
+my @activity = @testbench ? ('--vcd', simulate()) : ('--activity', $activity);
+push @activity, '--cycle', $cycle if defined $cycle;
+
 $ENV{PYTHONPATH} = $RealBin;
 $ENV{PYTHONDONTWRITEBYTECODE} = 1;
 $status = system('python3', '-m', 'engine', "$work/netlist.json", '--top', $top, '--freq', $freq,
-                 '--activity', $activity, '--vdd', $vdd, (defined $out ? ('--out', $work) : ()),
+                 @activity, '--vdd', $vdd, (defined $out ? ('--out', $work) : ()),
                  map { ('--source', $_) } @ARGV);
 fail("cannot start python3") if $status == -1;
 exit($status >> 8);
+
+sub slurp { open my $f, '<', $_[0] or fail("cannot read '$_[0]': $!"); local $/; return <$f> }
+sub spew  { open my $f, '>', $_[0] or fail("cannot write '$_[0]': $!"); print $f $_[1]; close $f }
+
+# Run the testbench on the generic netlist instead of the RTL, so that the nets
+# between generic cells are recorded too. Returns the waveform file.
+sub simulate {
+    my $vcd = "$work/activity.vcd";
+    unlink $vcd;
+    my $netlist = slurp("$work/netlist.v");
+    my $record = qq(initial begin \$dumpfile("$vcd"); \$dumpvars(1, $top); end\n);
+    $netlist =~ s/^endmodule/${record}endmodule/m or fail("Yosys wrote an empty netlist");
+    spew("$work/netlist.v", "`timescale 1ns/1ps\n$netlist");
+
+    my (@files, @dirs);
+    for my $i (0 .. $#testbench) {
+        my $text = slurp($testbench[$i]);
+        $text =~ s/\$dump(?:file|vars|on|off|all|limit|flush)\b\s*(?:\([^;]*\))?\s*;/;/g;   # only our recording
+        push @files, "$work/testbench$i.v";
+        spew($files[-1], $text);
+        push @dirs, '-I', dirname($testbench[$i]);
+    }
+    my $status = system('iverilog', '-g2012', '-o', "$work/simulation", @dirs, (map { ('-I', $_) } @includes),
+                        (map { "-D$_" } @defines), "$work/netlist.v", @files);
+    fail("cannot start iverilog") if $status == -1;
+    fail("Icarus could not build the testbench (see the message above). The testbench must not "
+         . "set parameters on $top or look inside it") if $status;
+    open my $keep, '>&', \*STDOUT;            # the testbench's own output goes to a log
+    open STDOUT, '>', "$work/simulation.log" or fail("cannot write to '$work'");
+    $status = system('vvp', '-n', "$work/simulation");
+    open STDOUT, '>&', $keep;
+    fail("the simulation failed (see $work/simulation.log)") if $status;
+    fail("the testbench did not create an instance of $top") unless -s $vcd;
+    return $vcd;
+}
